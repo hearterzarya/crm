@@ -1,0 +1,23 @@
+{
+  "name": "everthere-crm",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.9",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "concurrently -n api,worker,web -c blue,magenta,green \"pnpm --filter @everthere/api dev\" \"pnpm --filter @everthere/api dev:worker\" \"pnpm --filter @everthere/web dev\"",
+    "build": "pnpm --filter @everthere/web build && pnpm --filter @everthere/api build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "biome check .",
+    "format": "biome format --write .",
+    "test": "pnpm --filter @everthere/shared test && pnpm --filter @everthere/api test",
+    "test:e2e": "pnpm --filter @everthere/web test:e2e",
+    "db:migrate": "pnpm --filter @everthere/api db:migrate",
+    "db:deploy": "pnpm --filter @everthere/api db:deploy",
+    "db:seed": "pnpm --filter @everthere/api db:seed"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "concurrently": "10.1.0"
+  }
+}

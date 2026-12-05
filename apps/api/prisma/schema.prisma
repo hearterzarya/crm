@@ -1,0 +1,1042 @@
+// everThere CRM — relational model. See DATABASE.md for ownership, retention and deletion policy.
+// Conventions: UUIDv7 keys, every business row carries workspaceId (tenant isolation), money in integer
+// minor units, timestamps in UTC (timestamptz). Enum values mirror packages/shared/src/enums.ts (asserted in tests).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────── Tenancy, identity, access ─────────────────────────
+
+model Workspace {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  users     User[]
+  roles     Role[]
+  customers Customer[]
+  settings  SystemSetting[]
+
+  @@map("workspaces")
+}
+
+enum UserStatus {
+  active
+  disabled
+}
+
+model User {
+  id                String     @id @default(uuid(7)) @db.Uuid
+  workspaceId       String     @db.Uuid
+  email             String     @unique
+  name              String
+  passwordHash      String
+  status            UserStatus @default(active)
+  mfaSecretEnc      String?
+  mfaEnabledAt      DateTime?  @db.Timestamptz(3)
+  /// Last accepted TOTP time step; a code is accepted at most once.
+  mfaLastStep       Int?
+  failedLogins      Int        @default(0)
+  lockedUntil       DateTime?  @db.Timestamptz(3)
+  lastLoginAt       DateTime?  @db.Timestamptz(3)
+  passwordChangedAt DateTime   @default(now()) @db.Timestamptz(3)
+  createdAt         DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime   @updatedAt @db.Timestamptz(3)
+
+  workspace     Workspace  @relation(fields: [workspaceId], references: [id])
+  roles         UserRole[]
+  sessions      Session[]
+  assignedLeads Lead[]     @relation("LeadAssignee")
+
+  @@index([workspaceId])
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  workspaceId String           @db.Uuid
+  key         String
+  name        String
+  privileged  Boolean          @default(false)
+  isSystem    Boolean          @default(false)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+  workspace   Workspace        @relation(fields: [workspaceId], references: [id])
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@unique([workspaceId, key])
+  @@map("roles")
+}
+
+model Permission {
+  key         String           @id
+  description String
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId        String     @db.Uuid
+  permissionKey String
+  role          Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Cascade)
+
+  @@id([roleId, permissionKey])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId String @db.Uuid
+  roleId String @db.Uuid
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@map("user_roles")
+}
+
+model Session {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  userId      String    @db.Uuid
+  tokenHash   String    @unique
+  mfaVerified Boolean   @default(false)
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  lastSeenAt  DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model SystemSetting {
+  workspaceId String    @db.Uuid
+  key         String
+  value       Json
+  updatedById String?   @db.Uuid
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+
+  @@id([workspaceId, key])
+  @@map("system_settings")
+}
+
+model SavedView {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  userId      String   @db.Uuid
+  page        String
+  name        String
+  state       Json
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([userId, page, name])
+  @@map("saved_views")
+}
+
+// ───────────────────────── Customers, leads, consent ─────────────────────────
+
+enum Channel {
+  phone
+  sms
+  email
+}
+
+model Customer {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  workspaceId      String    @db.Uuid
+  firstName        String
+  lastName         String    @default("")
+  country          String    @default("US")
+  state            String?
+  timezone         String?
+  preferredChannel Channel   @default(phone)
+  doNotContact     Boolean   @default(false)
+  tags             String[]  @default([])
+  anonymizedAt     DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+  version          Int       @default(0)
+
+  workspace      Workspace               @relation(fields: [workspaceId], references: [id])
+  contactMethods CustomerContactMethod[]
+  leads          Lead[]
+  consents       ConsentRecord[]
+  suppressions   SuppressionRecord[]
+  opportunities  Opportunity[]
+  calls          CallActivity[]
+  appointments   Appointment[]
+  tasks          Task[]
+  notes          CustomerNote[]
+  tickets        SupportTicket[]
+  payments       Payment[]
+  memberships    Membership[]
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, lastName, firstName])
+  @@map("customers")
+}
+
+enum ContactMethodType {
+  phone
+  email
+}
+
+model CustomerContactMethod {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  workspaceId String            @db.Uuid
+  customerId  String            @db.Uuid
+  type        ContactMethodType
+  value       String // E.164 phone or lower-cased email
+  isPrimary   Boolean           @default(false)
+  verifiedAt  DateTime?         @db.Timestamptz(3)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  customer    Customer          @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([customerId, type, value])
+  @@index([workspaceId, type, value])
+  @@map("customer_contact_methods")
+}
+
+enum LeadStatus {
+  new_inquiry
+  pending_verification
+  qualified
+  callback_requested
+  contacted
+  appointment_scheduled
+  consultation_completed
+  offer_presented
+  payment_pending
+  closed_won
+  closed_lost
+  follow_up_requested
+  duplicate
+  ineligible
+  do_not_contact
+}
+
+enum LeadOrigin {
+  customer_inquiry
+  callback_request
+  import
+  ghl_sync
+  manual_entry
+}
+
+model Lead {
+  id                  String     @id @default(uuid(7)) @db.Uuid
+  workspaceId         String     @db.Uuid
+  customerId          String     @db.Uuid
+  sourceId            String?    @db.Uuid
+  campaignId          String?    @db.Uuid
+  origin              LeadOrigin
+  status              LeadStatus @default(new_inquiry)
+  requestedService    String
+  deviceCategory      String?
+  problemDescription  String     @default("")
+  serviceInterest     String?
+  callbackRequested   Boolean    @default(false)
+  preferredCallbackAt DateTime?  @db.Timestamptz(3)
+  assignedToId        String?    @db.Uuid
+  score               Int?
+  scoreBand           String?
+  lastInteractionAt   DateTime?  @db.Timestamptz(3)
+  nextActionAt        DateTime?  @db.Timestamptz(3)
+  lostReason          String?
+  duplicateOfId       String?    @db.Uuid
+  createdAt           DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @db.Timestamptz(3)
+  closedAt            DateTime?  @db.Timestamptz(3)
+  version             Int        @default(0)
+
+  customer   Customer    @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  source     LeadSource? @relation(fields: [sourceId], references: [id])
+  campaign   Campaign?   @relation(fields: [campaignId], references: [id])
+  assignedTo User?       @relation("LeadAssignee", fields: [assignedToId], references: [id])
+  scores     LeadScore[]
+
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, assignedToId, status])
+  @@index([workspaceId, sourceId, createdAt])
+  @@index([customerId])
+  @@map("leads")
+}
+
+enum ConsentStatus {
+  granted
+  revoked
+}
+
+/// Append-only evidence log. Current state per (customer, channel, purpose) is the latest row.
+model ConsentRecord {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  workspaceId  String        @db.Uuid
+  customerId   String        @db.Uuid
+  channel      Channel
+  purpose      String
+  status       ConsentStatus
+  source       String
+  evidence     String
+  capturedAt   DateTime      @db.Timestamptz(3)
+  capturedById String?       @db.Uuid
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, channel, purpose, capturedAt])
+  @@map("consent_records")
+}
+
+enum SuppressionScope {
+  customer
+  phone
+  email
+}
+
+/// A restriction is active while liftedAt is null. Only a user with suppression.lift can lift one; sync never does.
+model SuppressionRecord {
+  id          String           @id @default(uuid(7)) @db.Uuid
+  workspaceId String           @db.Uuid
+  scope       SuppressionScope
+  value       String? // normalized phone/email for phone/email scope
+  customerId  String?          @db.Uuid
+  reason      String
+  source      String
+  note        String           @default("")
+  createdById String?          @db.Uuid
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  liftedAt    DateTime?        @db.Timestamptz(3)
+  liftedById  String?          @db.Uuid
+  liftReason  String?
+  customer    Customer?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, scope, value])
+  @@index([customerId])
+  @@map("suppression_records")
+}
+
+model ScoringRuleSet {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  version     Int
+  rules       Json
+  isActive    Boolean  @default(false)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([workspaceId, version])
+  @@map("scoring_rule_sets")
+}
+
+model LeadScore {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workspaceId  String   @db.Uuid
+  leadId       String   @db.Uuid
+  ruleVersion  Int
+  score        Int
+  band         String
+  breakdown    Json
+  reason       String
+  calculatedAt DateTime @default(now()) @db.Timestamptz(3)
+  lead         Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([leadId, calculatedAt])
+  @@map("lead_scores")
+}
+
+model CustomerNote {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  customerId  String   @db.Uuid
+  leadId      String?  @db.Uuid
+  authorId    String   @db.Uuid
+  body        String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([customerId, createdAt])
+  @@map("customer_notes")
+}
+
+// ───────────────────────── Acquisition sources ─────────────────────────
+
+model LeadSource {
+  id                  String    @id @default(uuid(7)) @db.Uuid
+  workspaceId         String    @db.Uuid
+  name                String
+  kind                String
+  officialUrl         String?
+  accessMethod        String
+  authorizationStatus String    @default("pending")
+  termsReviewStatus   String    @default("pending")
+  permittedFields     String[]  @default([])
+  serviceCategories   String[]  @default([])
+  notes               String    @default("")
+  lastSyncAt          DateTime? @db.Timestamptz(3)
+  lastError           String?
+  /// HMAC secret for signed inquiry submissions from this source (website forms). Encrypted at rest.
+  ingestSecretEnc     String?
+  createdAt           DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  leads         Lead[]
+  campaigns     Campaign[]
+  opportunities DiscoveryOpportunity[]
+
+  @@unique([workspaceId, name])
+  @@map("lead_sources")
+}
+
+model Campaign {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  sourceId    String?   @db.Uuid
+  name        String
+  externalId  String?
+  channel     String    @default("")
+  startsOn    DateTime? @db.Date
+  endsOn      DateTime? @db.Date
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(3)
+
+  source LeadSource?        @relation(fields: [sourceId], references: [id])
+  leads  Lead[]
+  spend  AcquisitionSpend[]
+
+  @@unique([workspaceId, name])
+  @@map("campaigns")
+}
+
+/// Advertising / acquisition expenditure; the denominator source for CPL, CAC and ROAS.
+model AcquisitionSpend {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  campaignId  String   @db.Uuid
+  spentOn     DateTime @db.Date
+  amountMinor Int
+  currency    String   @default("USD")
+  note        String   @default("")
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  campaign    Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, spentOn])
+  @@map("acquisition_spend")
+}
+
+/// Market demand signals for human review. Never a contact record: holds no personal data.
+model DiscoveryOpportunity {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  workspaceId     String     @db.Uuid
+  sourceId        String     @db.Uuid
+  externalRef     String
+  serviceCategory String
+  title           String
+  summary         String     @default("")
+  url             String?
+  postedAt        DateTime?  @db.Timestamptz(3)
+  status          String     @default("new") // new | relevant | dismissed | converted
+  reviewedById    String?    @db.Uuid
+  reviewedAt      DateTime?  @db.Timestamptz(3)
+  linkedLeadId    String?    @db.Uuid
+  createdAt       DateTime   @default(now()) @db.Timestamptz(3)
+  source          LeadSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, sourceId, externalRef])
+  @@index([workspaceId, status, createdAt])
+  @@map("discovery_opportunities")
+}
+
+// ───────────────────────── Sales ─────────────────────────
+
+model Pipeline {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  workspaceId String          @db.Uuid
+  name        String
+  isDefault   Boolean         @default(false)
+  createdAt   DateTime        @default(now()) @db.Timestamptz(3)
+  stages      PipelineStage[]
+  deals       Opportunity[]
+
+  @@unique([workspaceId, name])
+  @@map("pipelines")
+}
+
+model PipelineStage {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  pipelineId String   @db.Uuid
+  key        String
+  name       String
+  position   Int
+  pipeline   Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+
+  @@unique([pipelineId, key])
+  @@map("pipeline_stages")
+}
+
+enum OpportunityStatus {
+  open
+  won
+  lost
+}
+
+model Opportunity {
+  id             String            @id @default(uuid(7)) @db.Uuid
+  workspaceId    String            @db.Uuid
+  customerId     String            @db.Uuid
+  leadId         String?           @db.Uuid
+  pipelineId     String            @db.Uuid
+  stageKey       String
+  name           String
+  valueMinor     Int?
+  currency       String            @default("USD")
+  status         OpportunityStatus @default(open)
+  lostReason     String?
+  assignedToId   String?           @db.Uuid
+  stageEnteredAt DateTime          @default(now()) @db.Timestamptz(3)
+  closedAt       DateTime?         @db.Timestamptz(3)
+  createdAt      DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime          @updatedAt @db.Timestamptz(3)
+  version        Int               @default(0)
+
+  customer Customer                  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  pipeline Pipeline                  @relation(fields: [pipelineId], references: [id])
+  history  OpportunityStageHistory[]
+  payments Payment[]
+
+  @@index([workspaceId, stageKey, status])
+  @@index([workspaceId, assignedToId])
+  @@index([customerId])
+  @@map("opportunities")
+}
+
+model OpportunityStageHistory {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  opportunityId String      @db.Uuid
+  fromStage     String?
+  toStage       String
+  actorId       String?     @db.Uuid
+  source        String      @default("user") // user | ghl | workflow
+  note          String?
+  changedAt     DateTime    @default(now()) @db.Timestamptz(3)
+  opportunity   Opportunity @relation(fields: [opportunityId], references: [id], onDelete: Cascade)
+
+  @@index([opportunityId, changedAt])
+  @@index([toStage, changedAt])
+  @@map("opportunity_stage_history")
+}
+
+model CallActivity {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workspaceId  String   @db.Uuid
+  customerId   String   @db.Uuid
+  leadId       String?  @db.Uuid
+  agentId      String?  @db.Uuid
+  direction    String // outbound | inbound
+  disposition  String
+  startedAt    DateTime @db.Timestamptz(3)
+  durationSec  Int?
+  notes        String   @default("")
+  recordingRef String?
+  source       String   @default("manual") // manual | ghl
+  externalId   String?
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, source, externalId])
+  @@index([workspaceId, startedAt])
+  @@index([workspaceId, agentId, startedAt])
+  @@index([customerId, startedAt])
+  @@map("call_activities")
+}
+
+model Appointment {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  customerId  String   @db.Uuid
+  leadId      String?  @db.Uuid
+  agentId     String   @db.Uuid
+  title       String
+  startsAt    DateTime @db.Timestamptz(3)
+  endsAt      DateTime @db.Timestamptz(3)
+  timezone    String
+  status      String   @default("scheduled")
+  notes       String   @default("")
+  externalId  String?
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  version     Int      @default(0)
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, startsAt])
+  @@index([agentId, startsAt])
+  @@map("appointments")
+}
+
+model Task {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  workspaceId   String    @db.Uuid
+  title         String
+  description   String    @default("")
+  type          String    @default("general")
+  status        String    @default("open")
+  priority      String    @default("normal")
+  dueAt         DateTime? @db.Timestamptz(3)
+  remindAt      DateTime? @db.Timestamptz(3)
+  remindedAt    DateTime? @db.Timestamptz(3)
+  assigneeId    String?   @db.Uuid
+  customerId    String?   @db.Uuid
+  leadId        String?   @db.Uuid
+  opportunityId String?   @db.Uuid
+  createdById   String?   @db.Uuid
+  completedAt   DateTime? @db.Timestamptz(3)
+  completedById String?   @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @db.Timestamptz(3)
+  customer      Customer? @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status, dueAt])
+  @@index([workspaceId, assigneeId, status])
+  @@index([remindAt])
+  @@map("tasks")
+}
+
+// ───────────────────────── Support ─────────────────────────
+
+model SupportTicket {
+  id                      String        @id @default(uuid(7)) @db.Uuid
+  workspaceId             String        @db.Uuid
+  number                  Int
+  customerId              String        @db.Uuid
+  category                String
+  issueSummary            String
+  description             String        @default("")
+  priority                String        @default("normal")
+  status                  String        @default("open")
+  assignedToId            String?       @db.Uuid
+  remoteSessionAuthorized Boolean       @default(false)
+  authorizationNote       String?
+  resolution              String?
+  satisfactionScore       Int?
+  feedback                String?
+  firstResponseAt         DateTime?     @db.Timestamptz(3)
+  resolvedAt              DateTime?     @db.Timestamptz(3)
+  createdAt               DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime      @updatedAt @db.Timestamptz(3)
+  version                 Int           @default(0)
+  customer                Customer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  events                  TicketEvent[]
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, assignedToId, status])
+  @@map("support_tickets")
+}
+
+model TicketEvent {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  ticketId  String        @db.Uuid
+  type      String // created | status | assigned | note | authorization | feedback
+  fromValue String?
+  toValue   String?
+  body      String?
+  actorId   String?       @db.Uuid
+  createdAt DateTime      @default(now()) @db.Timestamptz(3)
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_events")
+}
+
+// ───────────────────────── Revenue ─────────────────────────
+
+model ServicePlan {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  workspaceId     String       @db.Uuid
+  name            String
+  kind            String // one_time_service | membership
+  billingInterval String // one_time | month | year
+  priceMinor      Int
+  currency        String       @default("USD")
+  active          Boolean      @default(true)
+  approvedById    String?      @db.Uuid
+  createdAt       DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime     @updatedAt @db.Timestamptz(3)
+  memberships     Membership[]
+
+  @@unique([workspaceId, name])
+  @@map("service_plans")
+}
+
+model Payment {
+  id                    String       @id @default(uuid(7)) @db.Uuid
+  workspaceId           String       @db.Uuid
+  customerId            String       @db.Uuid
+  opportunityId         String?      @db.Uuid
+  servicePlanId         String?      @db.Uuid
+  serviceName           String
+  currency              String       @default("USD")
+  amountMinor           Int
+  status                String
+  paidAt                DateTime?    @db.Timestamptz(3)
+  processor             String
+  externalTransactionId String
+  verificationSource    String
+  verificationNote      String       @default("")
+  verifiedById          String?      @db.Uuid
+  createdAt             DateTime     @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime     @updatedAt @db.Timestamptz(3)
+  customer              Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  opportunity           Opportunity? @relation(fields: [opportunityId], references: [id], onDelete: SetNull)
+  refunds               Refund[]
+
+  @@unique([workspaceId, processor, externalTransactionId])
+  @@index([workspaceId, status, paidAt])
+  @@index([customerId])
+  @@map("payments")
+}
+
+model Refund {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  paymentId   String   @db.Uuid
+  kind        String // refund | chargeback
+  amountMinor Int
+  reason      String
+  externalRef String?
+  occurredAt  DateTime @db.Timestamptz(3)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  payment     Payment  @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([workspaceId, occurredAt])
+  @@map("refunds")
+}
+
+model Membership {
+  id                     String      @id @default(uuid(7)) @db.Uuid
+  workspaceId            String      @db.Uuid
+  customerId             String      @db.Uuid
+  planId                 String      @db.Uuid
+  externalSubscriptionId String?
+  status                 String
+  startsAt               DateTime    @db.Timestamptz(3)
+  renewsAt               DateTime?   @db.Timestamptz(3)
+  expiresAt              DateTime?   @db.Timestamptz(3)
+  cancelAtPeriodEnd      Boolean     @default(false)
+  cancelledAt            DateTime?   @db.Timestamptz(3)
+  createdAt              DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime    @updatedAt @db.Timestamptz(3)
+  customer               Customer    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  plan                   ServicePlan @relation(fields: [planId], references: [id])
+
+  @@index([workspaceId, status, renewsAt])
+  @@index([customerId])
+  @@map("memberships")
+}
+
+// ───────────────────────── Automation ─────────────────────────
+
+model Workflow {
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  workspaceId        String            @db.Uuid
+  name               String
+  trigger            String
+  status             String            @default("draft") // draft | active | paused
+  publishedVersionId String?           @db.Uuid
+  maxRunsPerHour     Int               @default(200)
+  createdById        String?           @db.Uuid
+  createdAt          DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime          @updatedAt @db.Timestamptz(3)
+  versions           WorkflowVersion[]
+
+  @@index([workspaceId, trigger, status])
+  @@map("workflows")
+}
+
+model WorkflowVersion {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workflowId  String    @db.Uuid
+  version     Int
+  definition  Json
+  createdById String?   @db.Uuid
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  publishedAt DateTime? @db.Timestamptz(3)
+  workflow    Workflow  @relation(fields: [workflowId], references: [id], onDelete: Cascade)
+
+  @@unique([workflowId, version])
+  @@map("workflow_versions")
+}
+
+model WorkflowExecution {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  workflowId  String    @db.Uuid
+  versionId   String    @db.Uuid
+  eventKey    String
+  status      String // succeeded | failed | skipped | test
+  isTest      Boolean   @default(false)
+  depth       Int       @default(0)
+  context     Json
+  log         Json      @default("[]")
+  error       String?
+  startedAt   DateTime  @default(now()) @db.Timestamptz(3)
+  finishedAt  DateTime? @db.Timestamptz(3)
+
+  @@unique([versionId, eventKey])
+  @@index([workflowId, startedAt])
+  @@map("workflow_executions")
+}
+
+model Notification {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String    @db.Uuid
+  userId      String    @db.Uuid
+  type        String
+  title       String
+  body        String    @default("")
+  link        String?
+  readAt      DateTime? @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+// ───────────────────────── Integration & sync ─────────────────────────
+
+model IntegrationConnection {
+  id               String    @id @default(uuid(7)) @db.Uuid
+  workspaceId      String    @db.Uuid
+  provider         String // ghl
+  name             String
+  authMethod       String // private_token | oauth
+  locationId       String?
+  companyId        String?
+  locationName     String?
+  locationTimezone String?
+  secretEnc        String?
+  secretLast4      String?
+  status           String    @default("not_configured")
+  statusDetail     Json      @default("{}")
+  settings         Json      @default("{}")
+  lastTestedAt     DateTime? @db.Timestamptz(3)
+  lastSuccessAt    DateTime? @db.Timestamptz(3)
+  lastSyncAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  @@unique([workspaceId, provider])
+  @@map("integration_connections")
+}
+
+model IntegrationMapping {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workspaceId  String   @db.Uuid
+  connectionId String   @db.Uuid
+  entityType   String // customer | opportunity | appointment | payment
+  localId      String   @db.Uuid
+  remoteId     String
+  payloadHash  String?
+  lastSyncedAt DateTime @default(now()) @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+
+  @@unique([connectionId, entityType, localId])
+  @@unique([connectionId, entityType, remoteId])
+  @@map("integration_mappings")
+}
+
+model SyncJob {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  workspaceId  String    @db.Uuid
+  connectionId String    @db.Uuid
+  kind         String // contact_import | reconcile
+  status       String    @default("queued") // queued | running | succeeded | failed | cancelled
+  checkpoint   Json      @default("{}")
+  stats        Json      @default("{}")
+  error        String?
+  createdById  String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  startedAt    DateTime? @db.Timestamptz(3)
+  finishedAt   DateTime? @db.Timestamptz(3)
+
+  @@index([workspaceId, createdAt])
+  @@map("sync_jobs")
+}
+
+/// Records that could not be matched or merged automatically and need a human decision.
+model SyncConflict {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  workspaceId  String    @db.Uuid
+  connectionId String?   @db.Uuid
+  entityType   String
+  remoteId     String?
+  candidateIds String[]  @default([])
+  reason       String
+  payload      Json
+  status       String    @default("open") // open | resolved | dismissed
+  resolution   String?
+  resolvedById String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+  resolvedAt   DateTime? @db.Timestamptz(3)
+
+  @@index([workspaceId, status])
+  @@map("sync_conflicts")
+}
+
+model WebhookEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String?   @db.Uuid
+  provider    String
+  eventKey    String
+  eventType   String
+  locationId  String?
+  payload     Json
+  status      String    @default("pending") // pending | processed | ignored | failed
+  attempts    Int       @default(0)
+  error       String?
+  receivedAt  DateTime  @default(now()) @db.Timestamptz(3)
+  processedAt DateTime? @db.Timestamptz(3)
+
+  @@unique([provider, eventKey])
+  @@index([status, receivedAt])
+  @@map("webhook_events")
+}
+
+/// Transactional outbox and job queue. Rows are written in the same transaction as the change that
+/// caused them and claimed by the worker with FOR UPDATE SKIP LOCKED.
+model OutboxEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  workspaceId String?   @db.Uuid
+  topic       String
+  payload     Json
+  dedupeKey   String?   @unique
+  status      String    @default("pending") // pending | processing | done | failed | dead | held
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(8)
+  availableAt DateTime  @default(now()) @db.Timestamptz(3)
+  lockedAt    DateTime? @db.Timestamptz(3)
+  lockedBy    String?
+  lastError   String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  processedAt DateTime? @db.Timestamptz(3)
+
+  @@index([status, availableAt])
+  @@index([workspaceId, topic, createdAt])
+  @@map("outbox_events")
+}
+
+// ───────────────────────── Data movement & audit ─────────────────────────
+
+model ImportJob {
+  id              String        @id @default(uuid(7)) @db.Uuid
+  workspaceId     String        @db.Uuid
+  fileName        String
+  fileSha256      String
+  status          String        @default("uploaded") // uploaded | validated | queued | processing | completed | failed | cancelled
+  columns         String[]
+  mapping         Json          @default("{}")
+  provenance      String        @default("")
+  consentBasis    String        @default("none") // none | documented
+  defaultSourceId String?       @db.Uuid
+  totals          Json          @default("{}")
+  createdById     String        @db.Uuid
+  confirmedById   String?       @db.Uuid
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  completedAt     DateTime?     @db.Timestamptz(3)
+  rows            ImportRow[]
+  errors          ImportError[]
+
+  @@index([workspaceId, createdAt])
+  @@map("import_jobs")
+}
+
+model ImportRow {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  jobId      String    @db.Uuid
+  rowNumber  Int
+  data       Json
+  status     String    @default("pending") // pending | valid | invalid | duplicate | imported | skipped
+  customerId String?   @db.Uuid
+  job        ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, rowNumber])
+  @@map("import_rows")
+}
+
+model ImportError {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  jobId     String    @db.Uuid
+  rowNumber Int
+  field     String?
+  severity  String // error | warning
+  code      String
+  message   String
+  job       ImportJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, rowNumber])
+  @@map("import_errors")
+}
+
+model ExportJob {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  kind        String
+  format      String
+  filters     Json
+  rowCount    Int
+  containsPii Boolean
+  createdById String   @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([workspaceId, createdAt])
+  @@map("export_jobs")
+}
+
+/// Append-only. Never store secrets or full customer records here; store changed field names/values only.
+model AuditLog {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  workspaceId String   @db.Uuid
+  actorId     String?  @db.Uuid
+  actorType   String // user | system | integration
+  action      String
+  entityType  String
+  entityId    String?
+  changes     Json?
+  ip          String?
+  requestId   String?
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, entityType, entityId])
+  @@map("audit_logs")
+}
+
+/// Liveness of background workers, shown on the health page.
+model WorkerHeartbeat {
+  id         String   @id
+  startedAt  DateTime @db.Timestamptz(3)
+  lastBeatAt DateTime @db.Timestamptz(3)
+  info       Json     @default("{}")
+
+  @@map("worker_heartbeats")
+}

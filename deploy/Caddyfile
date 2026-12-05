@@ -1,0 +1,13 @@
+# TLS termination and reverse proxy. Caddy obtains and renews the certificate for SITE_ADDRESS automatically.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy api:4000
+	header -Server
+	log {
+		output stdout
+		format json
+	}
+}

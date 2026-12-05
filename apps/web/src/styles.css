@@ -1,0 +1,138 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Tokens from the product spec. *-fg variants are darker/lighter shades of the same hue chosen so
+   small text meets WCAG 2.2 AA (4.5:1) on the surface; the base hues are used for dots, bars and borders. */
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --elevated: #ffffff;
+  --subtle: #f2f4f7;
+  --text: #101828;
+  --muted: #667085;
+  --border: #e4e7ec;
+  --border-strong: #d0d5dd;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: #eff4ff;
+  --on-primary: #ffffff;
+  --success: #16a34a;
+  --success-fg: #15803d;
+  --success-soft: #ecfdf3;
+  --warning: #d97706;
+  --warning-fg: #b45309;
+  --warning-soft: #fffaeb;
+  --error: #dc2626;
+  --error-fg: #b91c1c;
+  --error-soft: #fef3f2;
+  --focus: #2563eb;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0b1120;
+  --surface: #111827;
+  --elevated: #1f2937;
+  --subtle: #172033;
+  --text: #f9fafb;
+  --muted: #94a3b8;
+  --border: #273449;
+  --border-strong: #35445e;
+  --primary: #60a5fa;
+  --primary-hover: #93c5fd;
+  --primary-soft: #172554;
+  --on-primary: #0b1120;
+  --success: #22c55e;
+  --success-fg: #4ade80;
+  --success-soft: #052e16;
+  --warning: #f59e0b;
+  --warning-fg: #fbbf24;
+  --warning-soft: #2a1a04;
+  --error: #f87171;
+  --error-fg: #fca5a5;
+  --error-soft: #2c0b0b;
+  --focus: #60a5fa;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-subtle: var(--subtle);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-strong);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-on-primary: var(--on-primary);
+  --color-success: var(--success);
+  --color-success-fg: var(--success-fg);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-fg: var(--warning-fg);
+  --color-warning-soft: var(--warning-soft);
+  --color-error: var(--error);
+  --color-error-fg: var(--error-fg);
+  --color-error-soft: var(--error-soft);
+  --radius-sm: 3px;
+  --radius: 4px;
+  --radius-md: 6px;
+  /* Type scale: 12 / 13 / 14 / 16 / 20 / 24 */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+}
+
+@layer base {
+  html {
+    font-feature-settings: 'cv11', 'ss01';
+    -webkit-font-smoothing: antialiased;
+  }
+  body {
+    @apply bg-bg text-text font-sans text-base;
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--primary-soft);
+  }
+  h1 {
+    @apply text-xl font-semibold tracking-tight;
+  }
+  h2 {
+    @apply text-base font-semibold;
+  }
+  h3 {
+    @apply text-sm font-semibold;
+  }
+  dialog::backdrop {
+    background: rgb(16 24 40 / 0.45);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      /* biome-ignore lint/complexity/noImportantStyles: reduced motion must override every component's own timing. */
+      animation-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: as above. */
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+@utility num {
+  font-variant-numeric: tabular-nums;
+}

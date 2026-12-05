@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!.env.example
+.git
+.data
+.claude
+backups
+uploads
+docs
+**/playwright-report
+**/test-results
+apps/web/e2e/.auth
+apps/web/e2e/.state.json
+apps/api/src/generated
