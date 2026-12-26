@@ -216,7 +216,8 @@ describe('Smart Lead Refinery', () => {
     for (const kind of ['summary', 'review', 'quality'] as const) {
       const r = await readXlsx(files[kind]!.id);
       expect(r.text, kind).not.toContain('@example.com');
-      expect(r.text, kind).not.toMatch(/555|Name\d|R\d+@/);
+      // The whole number, not a bare 555: timings and timestamps can contain that.
+      expect(r.text, kind).not.toMatch(/(813\D{0,2}|\b)555-?01\d\d|Name\d|R\d+@/);
     }
     const summary = await readXlsx(files.summary!.id);
     expect(summary.wb.worksheets.map((w) => w.name)).toEqual(['Summary', 'Engine A - refinement', 'Qualification funnel', 'Missing evidence', 'Column analysis', 'Statistics (overlapping)', 'Scoring model', 'Timings (ms)']);
