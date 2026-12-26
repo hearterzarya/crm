@@ -76,3 +76,12 @@ jobs:
         run: |
           docker buildx build --target runtime -t everthere-app:ci .
           docker buildx build --target migrate -t everthere-migrate:ci .
+      - name: Start the Coolify stack and reach the API from another container
+        run: |
+          # exclude_from_hc is a Coolify extension that plain Compose rejects.
+          grep -v exclude_from_hc docker-compose.coolify.yml > docker-compose.ci.yml
+          export APP_ORIGIN=https://crm.example.com SERVICE_PASSWORD_POSTGRES="$(openssl rand -hex 16)" SERVICE_REALBASE64_ENCRYPTION="$(openssl rand -base64 32)"
+          # A pasted development value must not reach the containers.
+          export APP_ENV=development
+          docker compose -f docker-compose.ci.yml up -d --build || { docker compose -f docker-compose.ci.yml logs; exit 1; }
+          docker compose -f docker-compose.ci.yml exec -T worker node -e "fetch('http://api:4000/api/v1/health').then(r=>process.exit(r.ok?0:1),e=>{console.error(e);process.exit(1)})"

@@ -45,6 +45,25 @@ Start order is enforced: postgres healthy → migrate completes → api healthy 
    from Team management.
 7. Schedule backups (below) and confirm one completes.
 
+## Deploying with Coolify
+
+Use `docker-compose.coolify.yml`, not `docker-compose.yml`: Coolify's own proxy already owns ports 80 and 443, so
+the Caddy service cannot start there.
+
+1. In the application's General settings, choose the Docker Compose build pack and set **Docker Compose Location**
+   to `/docker-compose.coolify.yml`.
+2. In Environment Variables, delete anything pasted from `.env.example`, then set `APP_ORIGIN` to the public
+   address, for example `https://crm.example.com`. Coolify generates the database password and the encryption key.
+   Make every variable runtime only: build-time values are passed as build arguments and stay in the image history.
+3. In Domains, add the same address for the `api` service with internal port 4000.
+4. Deploy. Then copy `SERVICE_REALBASE64_ENCRYPTION` to your password manager; stored credentials and uploads
+   cannot be read without it.
+5. Create the first owner: set `BOOTSTRAP_OWNER_EMAIL` and `BOOTSTRAP_OWNER_PASSWORD`, redeploy, open the `api`
+   container's Terminal and run `node dist/seed.js`. Then delete the password variable and redeploy.
+
+`scripts/backup.sh` expects the plain Compose stack. On Coolify, schedule a `pg_dump` of the `postgres` container
+before storing real customers.
+
 ## Updating
 
 ```sh

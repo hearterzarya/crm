@@ -1,0 +1,74 @@
+# Stack for Coolify: set "Docker Compose Location" to /docker-compose.coolify.yml.
+# Differs from docker-compose.yml: no Caddy and no published ports (Coolify's proxy does TLS and owns 80/443), and
+# Coolify generates the SERVICE_* values. APP_ORIGIN is the only variable to set by hand. See docs/DEPLOYMENT.md.
+
+x-app-env: &app-env
+  # Fixed here so a pasted development .env cannot override it: outside production the API may listen on loopback only.
+  APP_ENV: production
+  PORT: "4000"
+  APP_ORIGIN: ${APP_ORIGIN:?set APP_ORIGIN to the public https address}
+  DATABASE_URL: postgresql://everthere:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/everthere
+  # Encrypts stored integration credentials and uploads. Back it up: data cannot be read without it.
+  ENCRYPTION_KEY: ${SERVICE_REALBASE64_ENCRYPTION}
+  REFINERY_STORAGE_DIR: /var/lib/everthere/refinery
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  GHL_WRITES_ENABLED: ${GHL_WRITES_ENABLED:-false}
+  MFA_REQUIRED_FOR_PRIVILEGED: ${MFA_REQUIRED_FOR_PRIVILEGED:-true}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: everthere
+      POSTGRES_USER: everthere
+      POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U everthere -d everthere"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build: { context: ., target: migrate }
+    environment: *app-env
+    restart: "no"
+    # Coolify only: this service exits when done, which must not mark the application unhealthy.
+    exclude_from_hc: true
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    build: { context: ., target: runtime }
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      # Read only by `node dist/seed.js`, which creates the first owner. Clear the password afterwards.
+      BOOTSTRAP_WORKSPACE_NAME: ${BOOTSTRAP_WORKSPACE_NAME:-everThere}
+      BOOTSTRAP_WORKSPACE_SLUG: ${BOOTSTRAP_WORKSPACE_SLUG:-everthere}
+      BOOTSTRAP_OWNER_NAME: ${BOOTSTRAP_OWNER_NAME:-Workspace Owner}
+      BOOTSTRAP_OWNER_EMAIL: ${BOOTSTRAP_OWNER_EMAIL:-}
+      BOOTSTRAP_OWNER_PASSWORD: ${BOOTSTRAP_OWNER_PASSWORD:-}
+    expose: ["4000"]
+    volumes:
+      - refinery:/var/lib/everthere/refinery
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    build: { context: ., target: runtime }
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    restart: unless-stopped
+    environment: *app-env
+    healthcheck: { disable: true }
+    # The worker reads uploads the API stored and writes exports the API serves: same volume.
+    volumes:
+      - refinery:/var/lib/everthere/refinery
+    depends_on:
+      api: { condition: service_healthy }
+
+volumes:
+  pgdata:
+  refinery:
