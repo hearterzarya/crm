@@ -1,4 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 import { defineConfig } from 'vitest/config';
 
@@ -22,6 +24,8 @@ export default defineConfig({
       APP_ORIGIN: 'http://localhost:5173',
       GHL_WRITES_ENABLED: 'false',
       MFA_REQUIRED_FOR_PRIVILEGED: 'true',
+      // Encrypted refinery files written by tests go to a throwaway folder, never the working tree.
+      REFINERY_STORAGE_DIR: join(tmpdir(), 'everthere-refinery-test'),
     },
     // Integration files share one database; run files one at a time so truncation and counts stay predictable.
     fileParallelism: false,

@@ -5,12 +5,18 @@ export type Topic =
   | 'ghl.contact.push'
   | 'ghl.opportunity.push'
   | 'ghl.import.contacts'
+  | 'ghl.import.opportunities'
+  | 'ghl.import.calls'
   | 'ghl.reconcile'
   | 'ghl.payment.verify'
   | 'webhook.process'
   | 'workflow.trigger'
   | 'import.process'
-  | 'scoring.recalculate';
+  | 'scoring.recalculate'
+  | 'refinery.inspect'
+  | 'refinery.process'
+  | 'refinery.export'
+  | 'refinery.sync';
 
 /**
  * Enqueues work in the caller's transaction, so the job exists if and only if the change committed.

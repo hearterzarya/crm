@@ -46,6 +46,10 @@ export const PERMISSIONS = {
   'integrations.manage': 'Configure integrations and credentials',
   'settings.manage': 'Change system settings',
   'audit.view': 'View audit logs',
+  'refinery.view': 'View Smart Lead Refinery jobs and results',
+  'refinery.manage': 'Upload databases, run refinement and review records',
+  'refinery.export': 'Export refined leads and processing reports',
+  'refinery.sync': 'Approve pushing refined leads to GoHighLevel',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

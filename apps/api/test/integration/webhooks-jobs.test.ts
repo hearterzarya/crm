@@ -7,7 +7,7 @@ import { claimJobs, runJob } from '../../src/jobs/runner.js';
 import { enqueue } from '../../src/domain/outbox.js';
 import type { GhlClient } from '../../src/integrations/ghl/client.js';
 import { upsertMapping } from '../../src/integrations/ghl/service.js';
-import { pushContact } from '../../src/integrations/ghl/sync.js';
+import { importCallsPage, importContactsPage, importOpportunitiesPage, pushContact } from '../../src/integrations/ghl/sync.js';
 import { inquiry, makeWorkspace, signedIn, startApp, type Client } from '../helpers.js';
 
 const { app, db } = await startApp();
@@ -169,6 +169,97 @@ describe('background jobs', () => {
 
     expect(await push()).toEqual({ skipped: 'unchanged' });
     expect(ghl.updateContact).toHaveBeenCalledTimes(2);
+  });
+
+  it('imports contacts with custom field mapping, opportunities, and deduplicated call activity without granting consent', async () => {
+    const wsSync = await makeWorkspace(db);
+    const http = (await signedIn(app, db, wsSync.id, 'admin')).http;
+    const conn = await db.integrationConnection.create({
+      data: {
+        workspaceId: wsSync.id,
+        provider: 'ghl',
+        name: 'GoHighLevel',
+        authMethod: 'private_token',
+        locationId: 'loc-sync-1',
+        secretEnc: encryptSecret('pit-sync', config.ENCRYPTION_KEY),
+        secretLast4: 'sync',
+        status: 'connected',
+        settings: {
+          pipelineId: 'pip-1',
+          stageMapping: { qualified: 'st-1' },
+          userMapping: {},
+          customFieldMapping: { cf_reason: 'customer.note', cf_state: 'customer.state' },
+          outboundContacts: false,
+          outboundOpportunities: false,
+          autoSyncEnabled: true,
+          autoSyncIntervalHours: 6,
+          syncOpportunities: true,
+          syncCalls: true,
+          importBatchSize: 100,
+        },
+      },
+    });
+
+    const ghl = {
+      searchContacts: vi.fn(async () => ({
+        total: 1,
+        contacts: [
+          {
+            id: 'ghl-c1',
+            firstName: 'Sam',
+            lastName: 'Sync',
+            phone: '+12025550177',
+            dnd: true,
+            tags: ['vip'],
+            customFields: [
+              { id: 'cf_reason', fieldValue: 'Printer issue' },
+              { id: 'cf_state', fieldValue: 'TX' },
+            ],
+          },
+        ],
+      })),
+      searchOpportunities: vi.fn(async () => ({
+        meta: { total: 1 },
+        opportunities: [
+          { id: 'ghl-opp-1', name: 'Printer Repair', monetaryValue: 149, pipelineId: 'pip-1', pipelineStageId: 'st-1', status: 'open', contactId: 'ghl-c1' },
+        ],
+      })),
+      exportCallMessages: vi.fn(async () => ({
+        total: 1,
+        nextCursor: null,
+        messages: [
+          { id: 'ghl-call-1', direction: 'inbound', status: 'voicemail', messageType: 'TYPE_CALL', contactId: 'ghl-c1', dateAdded: '2026-12-05T10:00:00.000Z', meta: { call: { duration: 12, status: 'voicemail' } } },
+        ],
+      })),
+    } as unknown as GhlClient;
+
+    const cJob = await db.syncJob.create({ data: { workspaceId: wsSync.id, connectionId: conn.id, kind: 'contact_import' } });
+    await importContactsPage({ db, config }, wsSync.id, { syncJobId: cJob.id }, ghl);
+    const cust = await db.customer.findFirstOrThrow({ where: { workspaceId: wsSync.id } });
+    expect(cust.state).toBe('TX');
+    expect(cust.doNotContact).toBe(true);
+    expect(cust.tags).toEqual(['vip']);
+    expect(await db.consentRecord.count({ where: { customerId: cust.id, status: 'granted' } })).toBe(0);
+    expect(await db.consentRecord.count({ where: { customerId: cust.id, status: 'revoked' } })).toBe(12);
+    expect(await db.customerNote.count({ where: { customerId: cust.id } })).toBe(1);
+
+    const oJob = await db.syncJob.create({ data: { workspaceId: wsSync.id, connectionId: conn.id, kind: 'opportunity_import' } });
+    await importOpportunitiesPage({ db, config }, wsSync.id, { syncJobId: oJob.id }, ghl);
+    const opp = await db.opportunity.findFirstOrThrow({ where: { workspaceId: wsSync.id } });
+    expect(opp.stageKey).toBe('qualified');
+    expect(opp.valueMinor).toBe(14900);
+
+    const callJob1 = await db.syncJob.create({ data: { workspaceId: wsSync.id, connectionId: conn.id, kind: 'call_import' } });
+    await importCallsPage({ db, config }, wsSync.id, { syncJobId: callJob1.id }, ghl);
+    const callJob2 = await db.syncJob.create({ data: { workspaceId: wsSync.id, connectionId: conn.id, kind: 'call_import' } });
+    await importCallsPage({ db, config }, wsSync.id, { syncJobId: callJob2.id }, ghl);
+    expect(await db.callActivity.count({ where: { workspaceId: wsSync.id, source: 'ghl', externalId: 'ghl-call-1' } })).toBe(1);
+
+    const disc = await http.post('/integrations/ghl/disconnect', {});
+    expect(disc.status).toBe(200);
+    const reloaded = await db.integrationConnection.findUniqueOrThrow({ where: { id: conn.id } });
+    expect(reloaded.status).toBe('not_configured');
+    expect(reloaded.secretEnc).toBeNull();
   });
 });
 

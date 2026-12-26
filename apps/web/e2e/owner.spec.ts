@@ -16,6 +16,7 @@ const PAGES: [string, RegExp][] = [
   ['/payments', /payments/i],
   ['/memberships', /memberships/i],
   ['/reports', /reports and analytics/i],
+  ['/refinery', /smart lead refinery/i],
   ['/data', /import and export/i],
   ['/team', /team management/i],
   ['/integrations', /gohighlevel integration/i],
@@ -38,9 +39,9 @@ test('every page loads without errors', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('navigation lists all twenty sections for the owner', async ({ page }) => {
+test('navigation lists all twenty-one sections for the owner', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(20);
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link')).toHaveCount(21);
 });
 
 test('staff can record an inquiry and land on the customer record', async ({ page }) => {

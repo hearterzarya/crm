@@ -69,6 +69,7 @@ export async function testConnection(db: Tx, config: Config, workspaceId: string
   await tryProbe('opportunities.readonly', 'Pipelines and opportunities', () => client.listPipelines(conn.locationId!));
   await tryProbe('calendars.readonly', 'Calendars', () => client.listCalendars(conn.locationId!));
   await tryProbe('locations/customFields.readonly', 'Custom fields', () => client.listCustomFields(conn.locationId!));
+  await tryProbe('conversations/message.readonly', 'Call activity sync', () => client.exportCallMessages(conn.locationId!, { limit: 10 }));
   if (location.companyId) await tryProbe('users.readonly', 'User mapping', () => client.searchUsers(location!.companyId!, conn.locationId!));
   else probes.push({ scope: 'users.readonly', feature: 'User mapping', status: 'not_tested', detail: 'Location did not report a company ID' });
   await tryProbe('payments/transactions.readonly', 'Payment verification', () => client.listTransactions(conn.locationId!, { limit: 1 }));
@@ -102,6 +103,13 @@ async function record(db: Tx, id: string, status: string, message: string, probe
 export function internalStageFor(settings: SyncSettings, ghlStageId: string): PipelineStageKey | null {
   const hit = Object.entries(settings.stageMapping).find(([, remote]) => remote === ghlStageId);
   return hit && (PIPELINE_STAGE.values as readonly string[]).includes(hit[0]) ? (hit[0] as PipelineStageKey) : null;
+}
+
+/** Reverse lookup of the configured user mapping (GHL user ID → internal CRM user ID). */
+export function crmUserFor(settings: SyncSettings, ghlUserId: string | null | undefined): string | null {
+  if (!ghlUserId) return null;
+  const hit = Object.entries(settings.userMapping).find(([, remote]) => remote === ghlUserId);
+  return hit?.[0] ?? null;
 }
 
 export async function upsertMapping(db: Tx, conn: { id: string; workspaceId: string }, entityType: string, localId: string, remoteId: string, payloadHash?: string) {

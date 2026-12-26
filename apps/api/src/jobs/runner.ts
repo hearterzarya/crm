@@ -4,13 +4,18 @@ import type { Deps } from '../http/context.js';
 import { systemCtx } from '../http/context.js';
 import { logger } from '../lib/logger.js';
 import { backoff, GhlError } from '../integrations/ghl/client.js';
-import { HoldJob, PermanentJobError, importContactsPage, pushContact, pushOpportunity, verifyPayments } from '../integrations/ghl/sync.js';
+import { HoldJob, PermanentJobError, importCallsPage, importContactsPage, importOpportunitiesPage, pushContact, pushOpportunity, verifyPayments } from '../integrations/ghl/sync.js';
+import { loadConnection, syncSettings } from '../integrations/ghl/service.js';
 import { processWebhookEvent } from '../integrations/ghl/webhooks.js';
 import { handleTrigger, type TriggerPayload } from '../domain/workflows.js';
 import { processImportBatch } from '../domain/imports.js';
 import { rescoreLead } from '../domain/scoring.js';
 import { enqueue, type Topic } from '../domain/outbox.js';
 import { audit } from '../domain/audit.js';
+import { inspectUpload, processJob } from '../domain/refinery/engine.js';
+import { generateExport } from '../domain/refinery/exports.js';
+import { runRefinerySync } from '../domain/refinery/ghlSync.js';
+import { purgeRefinery } from '../domain/refinery/retention.js';
 
 type Job = { id: string; workspaceId: string | null; topic: string; payload: Prisma.JsonValue; attempts: number; maxAttempts: number };
 type Handler = (deps: Deps, workspaceId: string, payload: never, job: Job) => Promise<unknown>;
@@ -34,20 +39,35 @@ export const HANDLERS: Record<Topic, Handler> = {
   'ghl.contact.push': (d, w, p) => pushContact(d, w, p),
   'ghl.opportunity.push': (d, w, p) => pushOpportunity(d, w, p),
   'ghl.import.contacts': (d, w, p) => importContactsPage(d, w, p),
+  'ghl.import.opportunities': (d, w, p) => importOpportunitiesPage(d, w, p),
+  'ghl.import.calls': (d, w, p) => importCallsPage(d, w, p),
   'ghl.reconcile': async (d, w) => {
-    const conn = await d.db.integrationConnection.findUnique({ where: { workspaceId_provider: { workspaceId: w, provider: 'ghl' } } });
-    if (conn?.status !== 'connected') return { skipped: 'not connected' };
-    const running = await d.db.syncJob.findFirst({ where: { connectionId: conn.id, status: { in: ['queued', 'running'] } } });
-    if (running) return { skipped: 'sync already running' };
-    const job = await d.db.syncJob.create({ data: { workspaceId: w, connectionId: conn.id, kind: 'reconcile' } });
-    await enqueue(d.db, 'ghl.import.contacts', { syncJobId: job.id }, { workspaceId: w, dedupeKey: `ghl.import:${job.id}:0` });
-    return { started: job.id };
+    const conn = await loadConnection(d.db, w);
+    if (!conn || !['connected', 'permission_missing'].includes(conn.status)) return { skipped: 'not connected' };
+    const settings = syncSettings(conn);
+    const active = await d.db.syncJob.findMany({ where: { connectionId: conn.id, status: { in: ['queued', 'running'] } }, select: { kind: true } });
+    const activeKinds = new Set(active.map((a) => a.kind));
+    const started: string[] = [];
+    const queueSync = async (kind: 'reconcile' | 'opportunity_import' | 'call_import', topic: 'ghl.import.contacts' | 'ghl.import.opportunities' | 'ghl.import.calls') => {
+      if (activeKinds.has(kind) || (kind === 'reconcile' && activeKinds.has('contact_import'))) return;
+      const job = await d.db.syncJob.create({ data: { workspaceId: w, connectionId: conn.id, kind } });
+      await enqueue(d.db, topic, { syncJobId: job.id }, { workspaceId: w, dedupeKey: `${topic}:${job.id}:0` });
+      started.push(job.id);
+    };
+    await queueSync('reconcile', 'ghl.import.contacts');
+    if (settings.syncOpportunities) await queueSync('opportunity_import', 'ghl.import.opportunities');
+    if (settings.syncCalls) await queueSync('call_import', 'ghl.import.calls');
+    return started.length ? { started } : { skipped: 'sync already running' };
   },
   'ghl.payment.verify': (d, w, p) => verifyPayments(d, w, p),
   'webhook.process': (d, w, p) => processWebhookEvent(d, w, p),
   'workflow.trigger': (d, w, p, job) => handleTrigger(d, w, p as TriggerPayload, job.id),
   'import.process': (d, w, p) => processImportBatch(d, w, p),
   'scoring.recalculate': (d, w, p) => recalcScores(d, w, p),
+  'refinery.inspect': (d, w, p, job) => inspectUpload(d, w, p, job),
+  'refinery.process': (d, w, p, job) => processJob(d, w, p, job),
+  'refinery.export': (d, w, p) => generateExport(d, w, p),
+  'refinery.sync': (d, w, p, job) => runRefinerySync(d, w, p, job),
 };
 
 /** Claims due jobs atomically. SKIP LOCKED lets several workers share the queue without double-processing. */
@@ -98,6 +118,10 @@ export async function runJob(deps: Deps, job: Job) {
     const exhausted = job.attempts >= job.maxAttempts;
     if (permanent || exhausted) {
       await finish({ status: permanent && !exhausted && ghl ? 'failed' : 'dead', lastError: message, processedAt: new Date(), ...releaseKey });
+      const syncJobId = (job.payload as { syncJobId?: string } | null)?.syncJobId;
+      if (syncJobId && job.topic.startsWith('ghl.import.')) {
+        await db.syncJob.updateMany({ where: { id: syncJobId, status: { in: ['queued', 'running'] } }, data: { status: 'failed', error: message, finishedAt: new Date() } });
+      }
       log.error({ event: 'job.failed', permanent, attempts: job.attempts, error: message }, 'job failed');
       if (job.workspaceId && job.topic.startsWith('ghl.')) {
         await notifyAdmins(deps, job.workspaceId, 'GoHighLevel sync needs attention', message);
@@ -124,14 +148,23 @@ export async function runSchedules(deps: Deps, now = new Date()) {
   }
   const workspaces = await db.workspace.findMany({ select: { id: true } });
   const day = now.toISOString().slice(0, 10);
-  const sixHourSlot = `${day}T${Math.floor(now.getUTCHours() / 6)}`;
+  const ghlConns = await db.integrationConnection.findMany({ where: { provider: 'ghl', status: { in: ['connected', 'permission_missing'] } } });
+  const ghlByWorkspace = new Map(ghlConns.map((c) => [c.workspaceId, c]));
   for (const { id } of workspaces) {
     const renewing = await db.membership.findMany({ where: { workspaceId: id, status: 'active', renewsAt: { gte: now, lt: new Date(now.getTime() + 14 * 864e5) } }, select: { id: true } });
     for (const m of renewing) await enqueue(db, 'workflow.trigger', { trigger: 'membership.renewal_due', membershipId: m.id, depth: 0 }, { workspaceId: id, dedupeKey: `once:renewal:${m.id}:${day}` });
-    await enqueue(db, 'ghl.reconcile', {}, { workspaceId: id, dedupeKey: `once:ghl.reconcile:${id}:${sixHourSlot}` });
+    const conn = ghlByWorkspace.get(id);
+    if (conn) {
+      const settings = syncSettings(conn);
+      if (settings.autoSyncEnabled) {
+        const slot = Math.floor(now.getTime() / (settings.autoSyncIntervalHours * 3600_000));
+        await enqueue(db, 'ghl.reconcile', {}, { workspaceId: id, dedupeKey: `once:ghl.reconcile:${id}:${slot}` });
+      }
+    }
   }
   await db.membership.updateMany({ where: { status: 'active', expiresAt: { lt: now } }, data: { status: 'expired' } });
+  const refinery = await purgeRefinery(deps, now);
   await db.outboxEvent.deleteMany({ where: { status: 'done', processedAt: { lt: new Date(now.getTime() - 30 * 864e5) } } });
   await db.session.deleteMany({ where: { OR: [{ expiresAt: { lt: new Date(now.getTime() - 7 * 864e5) } }, { revokedAt: { lt: new Date(now.getTime() - 7 * 864e5) } }] } });
-  return { reminders: due.length };
+  return { reminders: due.length, refinery };
 }

@@ -1040,3 +1040,181 @@ model WorkerHeartbeat {
 
   @@map("worker_heartbeats")
 }
+
+// ───────── Smart Lead Refinery ─────────
+
+/// An uploaded database file. The file is stored encrypted with its own random key (wrapped by ENCRYPTION_KEY);
+/// deleting the key and the file is the secure deletion. Contents never go into logs.
+model RefineryUpload {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  workspaceId String        @db.Uuid
+  fileName    String
+  fileSha256  String
+  sizeBytes   Int
+  format      String // csv | xlsx
+  storageKey  String
+  fileKeyEnc  String?
+  status      String        @default("inspecting") // inspecting | ready | failed | purged
+  sheets      Json          @default("[]") // [{ name, headers, rowCount, preview }]
+  error       String?
+  createdById String        @db.Uuid
+  createdAt   DateTime      @default(now()) @db.Timestamptz(3)
+  purgeAfter  DateTime      @db.Timestamptz(3)
+  purgedAt    DateTime?     @db.Timestamptz(3)
+  jobs        RefineryJob[]
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, fileSha256])
+  @@map("refinery_uploads")
+}
+
+/// One refinement run over an upload with a fixed mapping and rule set. processedRows is the resume checkpoint.
+model RefineryJob {
+  id              String           @id @default(uuid(7)) @db.Uuid
+  workspaceId     String           @db.Uuid
+  uploadId        String           @db.Uuid
+  upload          RefineryUpload   @relation(fields: [uploadId], references: [id])
+  status          String           @default("queued") // queued | ingesting | finalizing | completed | failed | cancelled
+  sheets          String[]
+  mapping         Json
+  rules           Json
+  provenance      String? // the administrator's declaration; unlocks qualified export and GHL push
+  attestedAt      DateTime?        @db.Timestamptz(3)
+  attestedById    String?          @db.Uuid
+  scoringVersion  Int
+  referenceTime   DateTime         @db.Timestamptz(3)
+  totalRows       Int              @default(0)
+  processedRows   Int              @default(0)
+  errorRows       Int              @default(0)
+  counters        Json             @default("{}")
+  funnel          Json?
+  cancelRequested Boolean          @default(false)
+  error           String?
+  createdById     String           @db.Uuid
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  startedAt       DateTime?        @db.Timestamptz(3)
+  ingestedAt      DateTime?        @db.Timestamptz(3)
+  finishedAt      DateTime?        @db.Timestamptz(3)
+  records         RefineryRecord[]
+  exports         RefineryExport[]
+  syncs           RefinerySync[]
+
+  @@index([workspaceId, createdAt])
+  @@map("refinery_jobs")
+}
+
+/// Staging table: one normalized row per source record. Only mapped fields are kept; unmapped columns are dropped.
+model RefineryRecord {
+  jobId             String      @db.Uuid
+  job               RefineryJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  rowNumber         Int
+  sheet             String
+  sourceRow         Int
+  externalId        String?
+  firstName         String?
+  lastName          String?
+  companyName       String?
+  phone             String?
+  email             String?
+  country           String?
+  state             String?
+  city              String?
+  zip               String?
+  address           String?
+  website           String?
+  rowHash           String? // md5 of the whole normalized source row: exact duplicates
+  serviceText       String?
+  serviceCategory   String?
+  inquiryStatus     String?
+  leadSource        String?
+  sourceDate        DateTime?   @db.Timestamptz(3)
+  consentAt         DateTime?   @db.Timestamptz(3)
+  consentSource     String?
+  permPhone         Boolean     @default(false)
+  permEmail         Boolean     @default(false)
+  dncFlag           Boolean     @default(false)
+  classification    String // consumer | business | organization | unknown
+  classReason       String
+  issues            String[]
+  geoOk             Boolean
+  serviceOk         Boolean
+  filterOk          Boolean
+  provenanceOk      Boolean
+  provenanceIssue   String?
+  score             Int
+  breakdown         Json
+  dupOfRow          Int?
+  dupKind           String?
+  crmCustomerId     String?     @db.Uuid
+  suppressed        Boolean     @default(false)
+  suppressionReason String?
+  classDecision     String?
+  authDecision      String? // approved | rejected
+  authChannels      String[]
+  authBasis         String?
+  reviewedById      String?     @db.Uuid
+  reviewedAt        DateTime?   @db.Timestamptz(3)
+  outcome           String      @default("pending")
+  selected          Boolean     @default(false)
+  rank              Int?
+  ghlStatus         String? // pending | exists | created | failed | skipped
+  ghlContactId      String?
+  ghlError          String?
+  ghlSyncId         String?     @db.Uuid
+
+  @@id([jobId, rowNumber])
+  @@index([jobId, outcome])
+  @@index([jobId, selected, rank])
+  @@index([jobId, phone])
+  @@index([jobId, email])
+  @@index([jobId, rowHash])
+  @@map("refinery_records")
+}
+
+model RefineryExport {
+  id          String      @id @default(uuid(7)) @db.Uuid
+  workspaceId String      @db.Uuid
+  jobId       String      @db.Uuid
+  job         RefineryJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  kind        String // refined | qualified | summary | review | quality (excluded: V1)
+  format      String // csv | xlsx
+  status      String      @default("queued") // queued | ready | failed | expired
+  containsPii Boolean     @default(false)
+  rowCount    Int?
+  sizeBytes   Int?
+  storageKey  String?
+  fileKeyEnc  String?
+  error       String?
+  downloads   Int         @default(0)
+  createdById String      @db.Uuid
+  createdAt   DateTime    @default(now()) @db.Timestamptz(3)
+  readyAt     DateTime?   @db.Timestamptz(3)
+  expiresAt   DateTime    @db.Timestamptz(3)
+
+  @@index([workspaceId, createdAt])
+  @@map("refinery_exports")
+}
+
+/// An administrator-approved push of selected leads to GoHighLevel.
+model RefinerySync {
+  id            String      @id @default(uuid(7)) @db.Uuid
+  workspaceId   String      @db.Uuid
+  jobId         String      @db.Uuid
+  job           RefineryJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  status        String      @default("queued") // queued | running | completed | held | failed
+  tag           String
+  fieldMap      Json        @default("{}")
+  campaignCheck Json
+  approvedById  String      @db.Uuid
+  total         Int         @default(0)
+  created       Int         @default(0)
+  existing      Int         @default(0)
+  failed        Int         @default(0)
+  skipped       Int         @default(0)
+  error         String?
+  createdAt     DateTime    @default(now()) @db.Timestamptz(3)
+  finishedAt    DateTime?   @db.Timestamptz(3)
+
+  @@index([workspaceId, createdAt])
+  @@map("refinery_syncs")
+}

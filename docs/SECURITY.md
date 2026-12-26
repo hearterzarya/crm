@@ -59,12 +59,19 @@ Report a suspected vulnerability privately to the workspace owner; do not open a
   only as "customer authorized" with a note.
 - Scoring never uses age, retirement status, technical inexperience or perceived vulnerability.
 - Anonymization removes contact data and free text while keeping financial and audit records.
+- Smart Lead Refinery ([LEAD_REFINERY.md](LEAD_REFINERY.md)): uploaded databases and exports are encrypted at
+  rest with per-file keys and crypto-shredded on deletion or after `REFINERY_RETENTION_DAYS`; sensitive columns
+  cannot be mapped or stored; no data is sent to external AI models; cell values never appear in logs or job
+  errors; a phone number or email is never treated as consent, records without documented permission are
+  quarantined, and Do Not Contact cannot be overridden in review; personal data is masked without
+  `customers.view_pii`.
 - Exports require `data.export` or `reports.export` and are audited. Lead exports also record the filters,
   row count and whether personal data was included (`export_jobs`).
 
 ## Safety switches
 
-- `GHL_WRITES_ENABLED=false` (default) holds every outbound GHL write.
+- `GHL_WRITES_ENABLED=false` (default) holds every outbound GHL write, including refinery pushes, which also
+  need explicit approval with attestations and never start calls, messages or workflows.
 - Tests refuse any database whose name does not end in `_test`; demo seeding refuses staging and production.
 - Automation can be paused workspace-wide from System settings.
 

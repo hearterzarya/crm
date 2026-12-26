@@ -26,6 +26,8 @@ FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build --chown=node:node /out ./
+# Encrypted refinery uploads and exports; a named volume mounted here inherits the node owner.
+RUN mkdir -p /var/lib/everthere/refinery && chown -R node:node /var/lib/everthere
 USER node
 EXPOSE 4000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \

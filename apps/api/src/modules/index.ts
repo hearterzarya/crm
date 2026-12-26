@@ -8,6 +8,7 @@ import { integrationRoutes } from './integrations.routes.js';
 import { leadRoutes } from './leads.routes.js';
 import { operationsRoutes } from './operations.routes.js';
 import { pipelineRoutes } from './pipeline.routes.js';
+import { refineryRoutes } from './refinery.routes.js';
 import { reportRoutes } from './reports.routes.js';
 import { revenueRoutes } from './revenue.routes.js';
 import { inquiryWebhookRoutes, sourceRoutes } from './sources.routes.js';
@@ -24,7 +25,7 @@ export async function registerPublicRoutes(app: App) {
 }
 
 export async function registerRoutes(app: App) {
-  for (const routes of [authRoutes, dashboardRoutes, leadRoutes, customerRoutes, pipelineRoutes, operationsRoutes, ticketRoutes, revenueRoutes, sourceRoutes, workflowRoutes, reportRoutes, importRoutes, integrationRoutes, adminRoutes]) {
+  for (const routes of [authRoutes, dashboardRoutes, leadRoutes, customerRoutes, pipelineRoutes, operationsRoutes, ticketRoutes, revenueRoutes, sourceRoutes, workflowRoutes, reportRoutes, importRoutes, refineryRoutes, integrationRoutes, adminRoutes]) {
     await routes(app);
   }
 }

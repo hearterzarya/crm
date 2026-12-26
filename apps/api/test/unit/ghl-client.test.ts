@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { LEAD_ORIGIN, LEAD_STATUS, CHANNEL } from '@everthere/shared';
 import { GhlClient, GhlError } from '../../src/integrations/ghl/client.js';
-import { contactPayload, remoteDnd } from '../../src/integrations/ghl/sync.js';
+import { contactPayload, extractCustomFieldValue, mapGhlCallDisposition, remoteDnd } from '../../src/integrations/ghl/sync.js';
 import { Channel, LeadOrigin, LeadStatus } from '../../src/generated/prisma/enums.js';
 
 type Reply = { status: number; body?: unknown; headers?: Record<string, string> } | Error;
@@ -78,6 +78,24 @@ describe('GhlClient', () => {
     expect(await kindOf(client.getLocation('x'))).toBe('server');
     expect(calls).toHaveLength(4);
   });
+  it('uses Version 2021-04-15 and clamps limit >= 10 for exportCallMessages', async () => {
+    const { client, calls } = scripted([{ status: 200, body: { messages: [], nextCursor: null } }]);
+    await client.exportCallMessages('loc1', { limit: 3, cursor: 'cur-1' });
+    const headers = calls[0]!.init.headers as Record<string, string>;
+    expect(headers.Version).toBe('2021-04-15');
+    expect(calls[0]!.url).toContain('limit=10');
+    expect(calls[0]!.url).toContain('channel=Call');
+    expect(calls[0]!.url).toContain('cursor=cur-1');
+  });
+
+  it('sends location_id and cursors on searchOpportunities', async () => {
+    const { client, calls } = scripted([{ status: 200, body: { opportunities: [], meta: {} } }]);
+    await client.searchOpportunities('loc1', { limit: 25, pipelineId: 'pip1', startAfter: 123, startAfterId: 'opp1' });
+    expect(calls[0]!.url).toContain('location_id=loc1');
+    expect(calls[0]!.url).toContain('pipeline_id=pip1');
+    expect(calls[0]!.url).toContain('startAfter=123');
+    expect(calls[0]!.url).toContain('startAfterId=opp1');
+  });
 });
 
 describe('contact sync payloads', () => {
@@ -87,6 +105,25 @@ describe('contact sync payloads', () => {
     expect(p).not.toHaveProperty('dnd');
     expect(p).not.toHaveProperty('dndSettings');
     expect(p.email).toBeUndefined();
+  });
+  it('includes mapped custom fields on outbound payloads', () => {
+    const p = contactPayload(customer, '+12025550101', null, { cf1: 'customer.state', cf2: 'customer.timezone' });
+    expect(p.customFields).toEqual([
+      { id: 'cf1', fieldValue: 'NY' },
+      { id: 'cf2', fieldValue: 'America/New_York' },
+    ]);
+  });
+  it('extracts custom field values across fieldValue, value and field_value shapes', () => {
+    expect(extractCustomFieldValue({ id: '1', fieldValue: '  hello ' })).toBe('hello');
+    expect(extractCustomFieldValue({ id: '2', value: ['a', 'b'] })).toEqual(['a', 'b']);
+    expect(extractCustomFieldValue({ id: '3', field_value: 'legacy' })).toBe('legacy');
+  });
+  it('maps GHL call statuses to valid CRM call dispositions', () => {
+    expect(mapGhlCallDisposition('completed', 45)).toBe('answered');
+    expect(mapGhlCallDisposition('voicemail', 6)).toBe('voicemail');
+    expect(mapGhlCallDisposition('no-answer', 0)).toBe('no_answer');
+    expect(mapGhlCallDisposition('busy', 0)).toBe('no_answer');
+    expect(mapGhlCallDisposition('failed', 0)).toBe('invalid_number');
   });
   it('turns DND on for every channel when the customer opted out', () => {
     const p = contactPayload({ ...customer, doNotContact: true }, '+12025550101', null);

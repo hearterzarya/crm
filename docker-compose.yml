@@ -7,6 +7,7 @@ x-app-env: &app-env
   environment:
     DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-everthere}
     PORT: "4000"
+    REFINERY_STORAGE_DIR: /var/lib/everthere/refinery
 
 services:
   postgres:
@@ -37,6 +38,8 @@ services:
     image: everthere-app:latest
     restart: unless-stopped
     expose: ["4000"]
+    volumes:
+      - refinery:/var/lib/everthere/refinery
     depends_on:
       migrate: { condition: service_completed_successfully }
 
@@ -46,6 +49,9 @@ services:
     command: ["node", "--enable-source-maps", "dist/worker.js"]
     restart: unless-stopped
     healthcheck: { disable: true }
+    # The worker reads uploads the API stored and writes exports the API serves: same volume.
+    volumes:
+      - refinery:/var/lib/everthere/refinery
     depends_on:
       api: { condition: service_healthy }
 
@@ -64,5 +70,6 @@ services:
 
 volumes:
   pgdata:
+  refinery:
   caddy_data:
   caddy_config:

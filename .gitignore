@@ -13,3 +13,4 @@ uploads/
 backups/
 apps/web/e2e/.state.json
 apps/web/e2e/.auth/
+.bench/

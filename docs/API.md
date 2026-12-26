@@ -51,7 +51,7 @@ production.
 
 ## Routes
 
-Generated from the route registrations (134 routes). "signed in" means any authenticated user; the handler
+Generated from the route registrations; the 25 refinery routes were added with the Smart Lead Refinery (V2 replaced the preview route with the declaration route). "signed in" means any authenticated user; the handler
 scopes results to that user or workspace.
 
 ### ghl-webhooks
@@ -144,12 +144,16 @@ scopes results to that user or workspace.
 | GET | `/integrations/ghl` | integrations.view |
 | PUT | `/integrations/ghl` | integrations.manage |
 | DELETE | `/integrations/ghl/token` | integrations.manage |
+| POST | `/integrations/ghl/disconnect` | integrations.manage |
 | POST | `/integrations/ghl/test` | integrations.manage |
 | GET | `/integrations/ghl/pipelines` | integrations.manage |
 | GET | `/integrations/ghl/users` | integrations.manage |
 | GET | `/integrations/ghl/calendars` | integrations.manage |
+| GET | `/integrations/ghl/custom-fields` | integrations.manage |
 | PUT | `/integrations/ghl/settings` | integrations.manage |
 | POST | `/integrations/ghl/import` | integrations.manage |
+| POST | `/integrations/ghl/sync` | integrations.manage |
+| GET | `/integrations/ghl/sync-jobs` | integrations.view |
 | POST | `/integrations/sync-jobs/:id/cancel` | integrations.manage |
 | GET | `/jobs` | integrations.view |
 | POST | `/jobs/:id/retry` | integrations.manage |
@@ -196,6 +200,42 @@ scopes results to that user or workspace.
 | PATCH | `/opportunities/:id` | pipeline.edit |
 | POST | `/opportunities/:id/move` | pipeline.edit |
 | GET | `/pipelines/analytics` | pipeline.view |
+
+### refinery
+
+Smart Lead Refinery; see [LEAD_REFINERY.md](LEAD_REFINERY.md). `POST /refinery/uploads` is multipart and
+streams to encrypted storage (limit `REFINERY_MAX_BYTES`). `POST /refinery/jobs` needs only `uploadId`;
+`sheets`, `mapping` and `rules` are optional overrides of the automatic choices. `POST /refinery/jobs/:id/declaration`
+takes `{ provenance, attested: true }` once per run; the qualified export and the GoHighLevel sync return 409 until
+it is made. Export kinds: `refined`, `qualified`, `summary`, `review`, `quality`.
+
+| Method | Path | Requires |
+| --- | --- | --- |
+| GET | `/refinery/meta` | refinery.view |
+| PUT | `/refinery/rules` | refinery.manage |
+| GET | `/refinery/uploads` | refinery.view |
+| POST | `/refinery/uploads` | refinery.manage |
+| GET | `/refinery/uploads/:id` | refinery.view |
+| DELETE | `/refinery/uploads/:id` | refinery.manage |
+| GET | `/refinery/jobs` | refinery.view |
+| POST | `/refinery/jobs` | refinery.manage |
+| GET | `/refinery/jobs/:id` | refinery.view |
+| POST | `/refinery/jobs/:id/declaration` | refinery.manage |
+| POST | `/refinery/jobs/:id/cancel` | refinery.manage |
+| POST | `/refinery/jobs/:id/resume` | refinery.manage |
+| POST | `/refinery/jobs/:id/refinalize` | refinery.manage |
+| DELETE | `/refinery/jobs/:id` | refinery.manage |
+| GET | `/refinery/jobs/:id/records` | refinery.view (contact details masked without customers.view_pii) |
+| GET | `/refinery/jobs/:id/records/:row` | refinery.view |
+| POST | `/refinery/jobs/:id/review/classification` | refinery.manage |
+| POST | `/refinery/jobs/:id/review/authorization` | refinery.manage |
+| GET | `/refinery/exports` | refinery.export |
+| POST | `/refinery/jobs/:id/exports` | refinery.export (+ customers.view_pii for the refined database and qualified leads) |
+| GET | `/refinery/exports/:id/download` | refinery.export (+ customers.view_pii for the refined database and qualified leads) |
+| GET | `/refinery/jobs/:id/ghl/preview` | refinery.sync |
+| POST | `/refinery/jobs/:id/ghl/sync` | refinery.sync |
+| GET | `/refinery/syncs` | refinery.view |
+| POST | `/refinery/syncs/:id/retry` | refinery.sync |
 
 ### reports
 

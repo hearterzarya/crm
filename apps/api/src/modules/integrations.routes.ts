@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ghlConnectionInput, ghlSyncSettingsInput, PIPELINE_STAGE } from '@everthere/shared';
+import { CRM_CUSTOM_FIELD_TARGETS, ghlConnectionInput, ghlSyncSettingsInput, PIPELINE_STAGE } from '@everthere/shared';
 import type { Prisma } from '../generated/prisma/client.js';
 import { type App, can, ctxOf } from '../http/context.js';
 import { AppError, notFound } from '../lib/errors.js';
@@ -88,6 +88,31 @@ export async function integrationRoutes(app: App) {
     return { ok: true };
   });
 
+  app.post('/integrations/ghl/disconnect', { preValidation: can('integrations.manage') }, async (req) => {
+    const ctx = ctxOf(req);
+    const conn = await loadConnection(db, ctx.workspaceId);
+    if (!conn) throw notFound('Connection');
+    const prev = syncSettings(conn);
+    await db.$transaction(async (tx) => {
+      await tx.integrationConnection.update({
+        where: { id: conn.id },
+        data: {
+          secretEnc: null,
+          secretLast4: null,
+          status: 'not_configured',
+          statusDetail: {},
+          locationName: null,
+          locationTimezone: null,
+          companyId: null,
+          settings: { ...prev, autoSyncEnabled: false, outboundContacts: false, outboundOpportunities: false } as Prisma.InputJsonObject,
+        },
+      });
+      await tx.syncJob.updateMany({ where: { connectionId: conn.id, status: { in: ['queued', 'running'] } }, data: { status: 'cancelled', finishedAt: new Date(), error: 'Disconnected by administrator' } });
+      await audit(tx, ctx, 'integration.disconnected', 'integration', 'ghl');
+    });
+    return { ok: true };
+  });
+
   app.post('/integrations/ghl/test', { preValidation: can('integrations.manage'), config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
     const ctx = ctxOf(req);
     const result = await testConnection(db, config, ctx.workspaceId).catch(asHttpError);
@@ -114,6 +139,12 @@ export async function integrationRoutes(app: App) {
     return clientFor(conn, config).listCalendars(conn.locationId!).catch(asHttpError);
   });
 
+  app.get('/integrations/ghl/custom-fields', { preValidation: can('integrations.manage') }, async (req) => {
+    const conn = await requireConnected(ctxOf(req).workspaceId);
+    const res = await clientFor(conn, config).listCustomFields(conn.locationId!).catch(asHttpError);
+    return { customFields: res.customFields ?? [], crmTargets: CRM_CUSTOM_FIELD_TARGETS };
+  });
+
   /** Mappings are validated against the live GHL pipeline so no stage ID is ever invented locally. */
   app.put('/integrations/ghl/settings', { preValidation: can('integrations.manage'), schema: { body: ghlSyncSettingsInput } }, async (req) => {
     const ctx = ctxOf(req);
@@ -128,27 +159,90 @@ export async function integrationRoutes(app: App) {
     } else if (Object.keys(s.stageMapping).length) {
       throw new AppError('validation_failed', 'Choose a pipeline before mapping stages');
     }
+    if (Object.keys(s.customFieldMapping).length) {
+      const { customFields } = await clientFor(conn, config).listCustomFields(conn.locationId!).catch(asHttpError);
+      const validIds = new Set((customFields ?? []).map((f) => f.id));
+      const unknownFields = Object.keys(s.customFieldMapping).filter((id) => !validIds.has(id));
+      if (unknownFields.length) throw new AppError('validation_failed', 'Custom field mapping refers to an unknown GoHighLevel custom field');
+    }
     const users = await db.user.findMany({ where: { id: { in: Object.keys(s.userMapping) }, workspaceId: ctx.workspaceId }, select: { id: true } });
     if (users.length !== Object.keys(s.userMapping).length) throw new AppError('validation_failed', 'User mapping refers to an unknown team member');
     const before = syncSettings(conn);
     await db.integrationConnection.update({ where: { id: conn.id }, data: { settings: { ...s, contactUrlTemplate: before.contactUrlTemplate } as Prisma.InputJsonObject } });
-    await audit(db, ctx, 'integration.settings_updated', 'integration', 'ghl', { outboundContacts: { from: before.outboundContacts, to: s.outboundContacts }, outboundOpportunities: { from: before.outboundOpportunities, to: s.outboundOpportunities } });
+    await audit(db, ctx, 'integration.settings_updated', 'integration', 'ghl', {
+      outboundContacts: { from: before.outboundContacts, to: s.outboundContacts },
+      outboundOpportunities: { from: before.outboundOpportunities, to: s.outboundOpportunities },
+      autoSyncEnabled: { from: before.autoSyncEnabled, to: s.autoSyncEnabled },
+    });
     return { ok: true };
   });
 
-  app.post('/integrations/ghl/import', { preValidation: can('integrations.manage') }, async (req, reply) => {
+  app.post('/integrations/ghl/import', { preValidation: can('integrations.manage'), schema: { body: z.object({ maxPages: z.number().int().min(1).max(1000).optional() }).optional() } }, async (req, reply) => {
     const ctx = ctxOf(req);
     const conn = await requireConnected(ctx.workspaceId);
     const running = await db.syncJob.findFirst({ where: { connectionId: conn.id, kind: 'contact_import', status: { in: ['queued', 'running'] } } });
     if (running) throw new AppError('conflict', 'An import is already running', { jobId: running.id });
+    const maxPages = req.body?.maxPages;
     const job = await db.$transaction(async (tx) => {
       const j = await tx.syncJob.create({ data: { workspaceId: ctx.workspaceId, connectionId: conn.id, kind: 'contact_import', createdById: ctx.userId } });
-      await enqueue(tx, 'ghl.import.contacts', { syncJobId: j.id }, { workspaceId: ctx.workspaceId, dedupeKey: `ghl.import:${j.id}:0` });
+      await enqueue(tx, 'ghl.import.contacts', { syncJobId: j.id, ...(maxPages ? { maxPages } : {}) }, { workspaceId: ctx.workspaceId, dedupeKey: `ghl.import:${j.id}:0` });
       await audit(tx, ctx, 'integration.import_started', 'sync_job', j.id);
       return j;
     });
     return reply.status(202).send(job);
   });
+
+  app.post(
+    '/integrations/ghl/sync',
+    { preValidation: can('integrations.manage'), schema: { body: z.object({ kind: z.enum(['contacts', 'opportunities', 'calls', 'all']), maxPages: z.number().int().min(1).max(1000).optional() }) } },
+    async (req, reply) => {
+      const ctx = ctxOf(req);
+      const conn = await requireConnected(ctx.workspaceId);
+      const { kind, maxPages } = req.body;
+      const targets: { jobKind: 'contact_import' | 'opportunity_import' | 'call_import'; topic: 'ghl.import.contacts' | 'ghl.import.opportunities' | 'ghl.import.calls' }[] = [];
+      if (kind === 'contacts' || kind === 'all') targets.push({ jobKind: 'contact_import', topic: 'ghl.import.contacts' });
+      if (kind === 'opportunities' || kind === 'all') targets.push({ jobKind: 'opportunity_import', topic: 'ghl.import.opportunities' });
+      if (kind === 'calls' || kind === 'all') targets.push({ jobKind: 'call_import', topic: 'ghl.import.calls' });
+
+      const active = await db.syncJob.findMany({ where: { connectionId: conn.id, kind: { in: targets.map((t) => t.jobKind) }, status: { in: ['queued', 'running'] } } });
+      if (active.length === targets.length) throw new AppError('conflict', 'Selected sync is already running', { jobId: active[0]!.id });
+      const activeKinds = new Set(active.map((a) => a.kind));
+
+      const jobs = await db.$transaction(async (tx) => {
+        const created = [];
+        for (const t of targets) {
+          if (activeKinds.has(t.jobKind)) continue;
+          const j = await tx.syncJob.create({ data: { workspaceId: ctx.workspaceId, connectionId: conn.id, kind: t.jobKind, createdById: ctx.userId } });
+          await enqueue(tx, t.topic, { syncJobId: j.id, ...(maxPages ? { maxPages } : {}) }, { workspaceId: ctx.workspaceId, dedupeKey: `${t.topic}:${j.id}:0` });
+          await audit(tx, ctx, 'integration.sync_started', 'sync_job', j.id, { kind: { from: null, to: t.jobKind } });
+          created.push(j);
+        }
+        return created;
+      });
+      return reply.status(202).send({ jobs });
+    },
+  );
+
+  app.get(
+    '/integrations/ghl/sync-jobs',
+    {
+      preValidation: can('integrations.view'),
+      schema: { querystring: z.object({ kind: z.string().max(40).optional(), status: z.string().max(20).optional(), page: z.coerce.number().int().min(1).default(1) }) },
+    },
+    async (req) => {
+      const ctx = ctxOf(req);
+      const where: Prisma.SyncJobWhereInput = {
+        workspaceId: ctx.workspaceId,
+        ...(req.query.kind ? { kind: req.query.kind } : {}),
+        ...(req.query.status ? { status: req.query.status } : {}),
+      };
+      const [items, total] = await Promise.all([
+        db.syncJob.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (req.query.page - 1) * 25, take: 25 }),
+        db.syncJob.count({ where }),
+      ]);
+      return { items, total, page: req.query.page, pageSize: 25 };
+    },
+  );
 
   app.post('/integrations/sync-jobs/:id/cancel', { preValidation: can('integrations.manage'), schema: { params: idParam } }, async (req) => {
     const ctx = ctxOf(req);

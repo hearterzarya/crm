@@ -8,6 +8,7 @@ import {
   ClipboardList,
   CreditCard,
   FileBarChart,
+  Filter,
   Gauge,
   KanbanSquare,
   LifeBuoy,
@@ -67,6 +68,10 @@ export const NAV: { group: string; items: NavItem[] }[] = [
       { to: '/memberships', label: 'Memberships', icon: RefreshCcw, any: ['memberships.view'] },
       { to: '/reports', label: 'Reports & Analytics', icon: FileBarChart, any: ['reports.view'] },
     ],
+  },
+  {
+    group: 'Data Intelligence',
+    items: [{ to: '/refinery', label: 'Smart Lead Refinery', icon: Filter, any: ['refinery.view'] }],
   },
   {
     group: 'Administration',

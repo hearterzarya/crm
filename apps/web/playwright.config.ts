@@ -35,7 +35,7 @@ export default defineConfig({
   use: { baseURL: WEB, trace: 'retain-on-failure', screenshot: 'only-on-failure', ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}) },
   projects: [
     { name: 'auth', testMatch: /auth\.setup\.ts/ },
-    { name: 'owner', testMatch: /owner\.spec\.ts/, dependencies: ['auth'], use: { ...devices['Desktop Chrome'], ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), storageState: 'e2e/.auth/owner.json' } },
+    { name: 'owner', testMatch: /(owner|refinery)\.spec\.ts/, dependencies: ['auth'], use: { ...devices['Desktop Chrome'], ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), storageState: 'e2e/.auth/owner.json' } },
     { name: 'agent', testMatch: /agent\.spec\.ts/, dependencies: ['auth'], use: { ...devices['Desktop Chrome'], ...(process.env.PW_CHANNEL ? { channel: process.env.PW_CHANNEL } : {}), storageState: 'e2e/.auth/agent.json' } },
   ],
   webServer: [

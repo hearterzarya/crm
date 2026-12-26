@@ -54,6 +54,16 @@ contact from the CRM and marks them Do Not Disturb in GoHighLevel.
 - **Reports and analytics**: pick a report and date range; export to CSV, Excel or PDF. Exports are logged.
 - **Import and export**: upload a spreadsheet, map its columns, review the dry run, then confirm. Say where the
   list came from and on what basis the people agreed to be contacted.
+- **Smart Lead Refinery** (Data Intelligence): upload a large CSV or Excel database and get a short list of
+  people who asked for computer help and agreed to be contacted. Choose **Upload database**, check the columns it
+  recognized, and press **Refine database**; nothing else is required. You get a cleaned copy of the whole
+  database and reports straight away. To download the qualified leads or push them to GoHighLevel, describe where
+  the database came from and confirm you may use it (**Declare the data source**). If the file lacks the columns
+  needed to prove a lead (for example consent or the service requested), the page says which, and no lead is
+  produced. Mapping and rule changes are optional, under **Advanced settings**. Records without documented permission wait in **Authorization review**: approve them only
+  if you have evidence outside the file (for example, a recorded inbound call). If fewer leads qualify than you
+  asked for, the shortfall is shown; nothing is added to fill it. Pushing to GoHighLevel creates contacts only
+  and needs a check of the location's workflows first. Details: [LEAD_REFINERY.md](LEAD_REFINERY.md).
 - **Team management**: invite people, assign roles, unlock accounts, reset authenticator apps.
 - **GoHighLevel integration**: connection, mappings, sync jobs and webhooks. See the integration guide before
   changing anything here.

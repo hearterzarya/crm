@@ -29,6 +29,10 @@ const schema = z
     SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).default(60),
     SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).default(12),
     UPLOAD_MAX_BYTES: z.coerce.number().int().default(10 * 1024 * 1024),
+    // Smart Lead Refinery: database uploads are much larger than ordinary imports and are kept encrypted on disk.
+    REFINERY_MAX_BYTES: z.coerce.number().int().min(1024 * 1024).default(300 * 1024 * 1024),
+    REFINERY_STORAGE_DIR: z.string().min(1).default('.data/refinery'),
+    REFINERY_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(14),
   })
   .refine((c) => c.APP_ENV !== 'production' || c.APP_ORIGIN.startsWith('https://'), {
     message: 'APP_ORIGIN must use https in production',

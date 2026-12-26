@@ -3,6 +3,66 @@
 Format: [Keep a Changelog](https://keepachangelog.com/). Dates are UTC. Migrations are listed with each
 release; none so far is backward incompatible.
 
+## [Unreleased]
+
+### Added
+
+- **Smart Lead Refinery** (Data Intelligence): streaming CSV/XLSX ingestion of multi-sheet databases (tested to
+  1,000,000 rows), 22-field mapping with synonyms and content detection, consumer/business/organization/unknown
+  classification from explicit evidence, duplicate, CRM and suppression matching, provenance quarantine,
+  transparent 100-point scoring without age or vulnerability inputs, top-N selection that is never padded,
+  record-type and authorization reviews, background XLSX/CSV exports (formula-safe, encrypted, audited, 24-hour
+  expiry), and approved, write-gated GoHighLevel contact creation with duplicate check. Checkpointed batches with
+  cancel, resume and crash recovery. See [LEAD_REFINERY.md](LEAD_REFINERY.md) and
+  [LEAD_REFINERY_QA.md](LEAD_REFINERY_QA.md).
+- Permissions `refinery.view`, `refinery.manage`, `refinery.export`, `refinery.sync` (Owner and Administrator by
+  default).
+- Settings `REFINERY_MAX_BYTES`, `REFINERY_STORAGE_DIR`, `REFINERY_RETENTION_DAYS`; Compose `refinery` volume shared
+  by API and worker; Caddy allows 320 MB on the upload path only.
+
+### Changed
+
+- **Smart Lead Refinery V2, one click:** upload, then **Refine database**. Automatic analysis of every row:
+  - header-row detection
+  - column profiles: type, fill, formats, duplicate and combined columns
+  - confident auto-mapping, with camelCase headers
+  - ambiguous columns left unmapped as suggestions
+
+  The run splits into two engines:
+  - **Refinement** always completes: name, address, ZIP/state and website cleaning, exact-row duplicates, empty
+    records.
+  - **Qualification** reports missing evidence per requirement instead of failing.
+
+  Five result files are produced automatically: `Refined_Database`, `Qualified_Leads`, `Processing_Report`,
+  `Review_Summary` and `Data_Quality_Report`. The data-source declaration moved after the run and is required only
+  for the qualified file and GoHighLevel push (`POST /refinery/jobs/:id/declaration`). The 4-screen wizard became
+  upload → analysis → refine, with an optional Advanced settings panel. `POST /refinery/preview` was removed.
+- Classification reads directory evidence:
+  - a company name with a company website or company email domain makes a business
+  - placeholder categories such as "All" are ignored
+  - plural organization words count
+
+### Fixed
+
+- Refined database export left out every record without a duplicate kind (SQL `NOT (NULL = 'exact')`), caught by
+  the V2 integration test before release.
+- Finalize could take hours after a resumed run: a skewed row estimate made Postgres pick a nested loop for the
+  duplicates update (6.3 h at 322,677 rows). The bulk finalize statements now run with nested loops turned off.
+- Finalize statements and ingest batch commits no longer use Prisma batch transactions, which expire after 5 s
+  (P2028 at 322,677 rows); they use interactive transactions with long timeouts.
+- Writing `Refined_Database.xlsx` held the whole worksheet in memory until the end (1.8 GB peak at a million rows);
+  the writer now waits for the zip writer between pages.
+- Column analysis no longer reports a "Last, First" or address format on a column that is not mapped to a name or
+  address field.
+
+### Migrations
+
+- `20261206090000_refinery_autonomous`: makes `refinery_jobs.provenance` nullable, adds `attestedAt` and
+  `attestedById`, and adds `refinery_records.address`, `website` and `rowHash` with an index on
+  `(jobId, rowHash)`. Additive.
+- `20261205195834_lead_refinery`: five `refinery_*` tables and the four permissions, granted to existing Owner and
+  Administrator roles. Additive only.
+
 ## [0.1.0] — 2026-12-05
 
 First complete build, for internal testing. Not deployed.

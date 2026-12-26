@@ -27,6 +27,7 @@ in [QA.md](QA.md) where noted. "Unverified" means built but not yet proven again
 | 18 | Notifications | Done | Read / read all; links open the record |
 | 19 | Audit logs | Done | Filters; append-only enforced by trigger (integration test) |
 | 20 | System settings | Done | Business rules, scoring versions, suppressions, conflicts, health, password |
+| 21 | Smart Lead Refinery (V2, one-click) | Done; GHL push **Unverified** | One-click upload → refine → download E2E; 18 integration + 24 unit tests; benchmarked to 1M rows with exact results against generator truth, crash recovery and 705 MB peak memory; run on the real 322,677-row file ([LEAD_REFINERY_QA.md](LEAD_REFINERY_QA.md)). GHL duplicate search and workflow list not tested live |
 
 ## Platform
 
@@ -41,7 +42,7 @@ in [QA.md](QA.md) where noted. "Unverified" means built but not yet proven again
 | CI workflow | Written; not yet run on GitHub (no remote configured) |
 | Dockerfile, Compose, Caddy | Written and config-validated; image not built locally (Docker daemon not running) |
 | Backup / restore scripts | Written; syntax-checked; not run against a Compose database yet |
-| Documentation (21 files) | Done |
+| Documentation (23 files) | Done |
 
 ## Blockers (need the business, not more code)
 
@@ -53,6 +54,10 @@ in [QA.md](QA.md) where noted. "Unverified" means built but not yet proven again
    and show the consent wording you choose.
 5. **Playwright Chromium download** on the development machine (needs approval); CI downloads it itself.
 6. **Docker** daemon on the development machine, to build and run the images locally.
+7. **Refinery data source review**: the uploaded 322,677-row file is a Florida business directory with no
+   inquiry, service or consent columns. It refines cleanly, but yields no qualified consumer lead, by design. A lead
+   list needs a source that records who asked for help and how they agreed to be contacted, and an administrator
+   must make the data-source declaration before any lead leaves the system.
 
 ## Known limitations
 

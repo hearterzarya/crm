@@ -348,6 +348,17 @@ export const userUpdateInput = z.object({
   status: z.enum(['active', 'disabled']).optional(),
 });
 
+export const CRM_CUSTOM_FIELD_TARGETS = [
+  'customer.state',
+  'customer.timezone',
+  'customer.preferredChannel',
+  'customer.tags',
+  'customer.note',
+  'lead.serviceInterest',
+  'lead.problemDescription',
+] as const;
+export type CrmCustomFieldTarget = (typeof CRM_CUSTOM_FIELD_TARGETS)[number];
+
 export const ghlConnectionInput = z.object({
   name: text(120).min(1).default('GoHighLevel'),
   locationId: z.string().trim().regex(/^[A-Za-z0-9]{10,40}$/, 'Location ID looks malformed'),
@@ -358,9 +369,14 @@ export const ghlSyncSettingsInput = z.object({
   pipelineId: z.string().max(60).nullable(),
   stageMapping: z.partialRecord(e(PIPELINE_STAGE), z.string().max(60)).default({}),
   userMapping: z.record(z.uuid(), z.string().max(60)).default({}),
+  customFieldMapping: z.record(z.string().max(80), z.enum(CRM_CUSTOM_FIELD_TARGETS)).default({}),
   calendarId: z.string().max(60).nullable().default(null),
   outboundContacts: z.boolean().default(false),
   outboundOpportunities: z.boolean().default(false),
+  autoSyncEnabled: z.boolean().default(false),
+  autoSyncIntervalHours: z.number().int().min(1).max(24).default(6),
+  syncOpportunities: z.boolean().default(true),
+  syncCalls: z.boolean().default(true),
   importBatchSize: z.number().int().min(10).max(100).default(100),
 });
 

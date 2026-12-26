@@ -24,6 +24,7 @@ PostgreSQL 15+ (17 in Docker). Schema: `apps/api/prisma/schema.prisma` (50 model
 | Revenue | payments, refunds, memberships |
 | Automation | workflows, workflow_versions, workflow_executions, notifications |
 | Integration | integration_connections, integration_mappings, sync_jobs, sync_conflicts, webhook_events |
+| Lead refinery | refinery_uploads, refinery_jobs, refinery_records, refinery_exports, refinery_syncs |
 | Platform | outbox_events, import_jobs, import_rows, import_errors, export_jobs, audit_logs, worker_heartbeats |
 
 ## Integrity enforced by the database
@@ -46,11 +47,14 @@ PostgreSQL 15+ (17 in Docker). Schema: `apps/api/prisma/schema.prisma` (50 model
 | TOTP secrets, GHL token, inquiry-source signing secrets | AES-256-GCM with `ENCRYPTION_KEY` |
 | Session tokens | Only a SHA-256 hash is stored |
 | Phone numbers | Normalized to E.164 for matching; shown formatted |
+| Refinery uploads and exports | Files on disk, AES-256-GCM with a per-file key wrapped by `ENCRYPTION_KEY`; deletion destroys the key (crypto-shredding). Sensitive source columns (age, health, income, …) are never stored |
 | Card data, bank passwords, payment codes | Never collected; no column exists for them |
 
 ## Retention
 
 - Completed jobs are deleted 30 days after processing; expired or revoked sessions after 7 days.
+- Refinery: uploads are shredded and records deleted `REFINERY_RETENTION_DAYS` (14) after the job finishes;
+  exports expire after 24 hours. The job keeps its funnel and audit trail. See [LEAD_REFINERY.md](LEAD_REFINERY.md).
 - Audit logs and consent records are kept indefinitely (append-only).
 - **Anonymization** (`POST /customers/:id/anonymize`, requires typing ANONYMIZE): removes contact methods and
   notes, blanks free-text fields on leads and tickets, replaces the name, sets Do Not Contact. Financial records

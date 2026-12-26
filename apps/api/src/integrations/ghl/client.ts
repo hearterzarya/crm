@@ -35,6 +35,8 @@ export type GhlClientOptions = {
 
 type RequestOpts = { query?: Record<string, string | number | undefined>; body?: unknown; version?: string; idempotent?: boolean };
 
+export type GhlCustomFieldValue = { id: string; value?: unknown; fieldValue?: unknown; field_value?: unknown };
+
 export type GhlContact = {
   id: string;
   firstName?: string | null;
@@ -42,15 +44,32 @@ export type GhlContact = {
   email?: string | null;
   phone?: string | null;
   state?: string | null;
+  country?: string | null;
   timezone?: string | null;
   tags?: string[];
+  assignedTo?: string | null;
+  customFields?: GhlCustomFieldValue[];
   dnd?: boolean;
   dndSettings?: Record<string, { status?: string }>;
   dateAdded?: string;
   dateUpdated?: string;
 };
 
-export type GhlPipeline = { id: string; name: string; stages: { id: string; name: string }[] };
+export type GhlPipeline = { id: string; name: string; stages: { id: string; name: string; position?: number }[] };
+export type GhlOpportunity = {
+  id: string;
+  name: string;
+  monetaryValue?: number | null;
+  pipelineId: string;
+  pipelineStageId: string;
+  assignedTo?: string | null;
+  status: string;
+  contactId?: string | null;
+  locationId?: string;
+  lostReasonId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+};
 export type GhlOpportunityWrite = {
   pipelineId: string;
   name: string;
@@ -58,6 +77,22 @@ export type GhlOpportunityWrite = {
   status: 'open' | 'won' | 'lost';
   monetaryValue?: number;
   assignedTo?: string;
+};
+export type GhlCallMessage = {
+  id: string;
+  direction?: string;
+  status?: string;
+  messageType?: string;
+  locationId?: string;
+  attachments?: string[];
+  contactId?: string;
+  conversationId?: string;
+  dateAdded?: string;
+  dateUpdated?: string;
+  userId?: string;
+  meta?: { call?: { duration?: number; status?: string } };
+  from?: string;
+  to?: string;
 };
 
 export class GhlClient {
@@ -159,6 +194,16 @@ export class GhlClient {
       idempotent: true, // read-only search
     });
   }
+  getContact(contactId: string) {
+    return this.request<{ contact: GhlContact }>('GET', `/contacts/${encodeURIComponent(contactId)}`);
+  }
+  /**
+   * GET /contacts/search/duplicate — the location's duplicate-contact lookup by phone and/or email (documented in
+   * the v2 API reference; not yet exercised against a live location). Returns null when there is no match.
+   */
+  findDuplicateContact(locationId: string, by: { number?: string | null; email?: string | null }) {
+    return this.request<{ contact?: GhlContact | null }>('GET', '/contacts/search/duplicate', { query: { locationId, number: by.number ?? undefined, email: by.email ?? undefined } }).then((r) => r.contact ?? null);
+  }
   createContact(body: Record<string, unknown>) {
     return this.request<{ contact: GhlContact }>('POST', '/contacts/', { body });
   }
@@ -173,11 +218,32 @@ export class GhlClient {
   listPipelines(locationId: string) {
     return this.request<{ pipelines: GhlPipeline[] }>('GET', '/opportunities/pipelines', { query: { locationId } });
   }
+  searchOpportunities(locationId: string, opts: { limit?: number; pipelineId?: string; startAfter?: number | string; startAfterId?: string } = {}) {
+    return this.request<{ opportunities: GhlOpportunity[]; meta?: { total?: number; startAfter?: number | string; startAfterId?: string; nextPageUrl?: string | null } }>(
+      'GET',
+      '/opportunities/search',
+      {
+        query: {
+          location_id: locationId,
+          limit: opts.limit ?? 100,
+          pipeline_id: opts.pipelineId,
+          startAfter: opts.startAfter,
+          startAfterId: opts.startAfterId,
+        },
+      },
+    );
+  }
   createOpportunity(locationId: string, contactId: string, o: GhlOpportunityWrite) {
     return this.request<{ opportunity: { id: string } }>('POST', '/opportunities/', { body: { ...o, locationId, contactId } });
   }
   updateOpportunity(id: string, o: GhlOpportunityWrite) {
     return this.request<{ opportunity: { id: string } }>('PUT', `/opportunities/${encodeURIComponent(id)}`, { body: o });
+  }
+
+  // ── Workflows ── scope: workflows.readonly
+  /** Lists workflows (id, name, status). The API does not expose triggers or actions, so it cannot prove what a workflow does. */
+  listWorkflows(locationId: string) {
+    return this.request<{ workflows: { id: string; name: string; status?: string; updatedAt?: string }[] }>('GET', '/workflows/', { query: { locationId } });
   }
 
   // ── Users ── scope: users.readonly
@@ -188,6 +254,14 @@ export class GhlClient {
   // ── Calendars ── scope: calendars.readonly (Version 2021-04-15)
   listCalendars(locationId: string) {
     return this.request<{ calendars: { id: string; name: string }[] }>('GET', '/calendars/', { query: { locationId }, version: V_CALENDARS });
+  }
+
+  // ── Conversations / Call Activity ── scope: conversations/message.readonly (Version 2021-04-15)
+  exportCallMessages(locationId: string, opts: { limit?: number; cursor?: string } = {}) {
+    return this.request<{ messages: GhlCallMessage[]; nextCursor?: string | null; total?: number }>('GET', '/conversations/messages/export', {
+      query: { locationId, channel: 'Call', limit: Math.max(10, Math.min(100, opts.limit ?? 50)), cursor: opts.cursor },
+      version: V_CALENDARS,
+    });
   }
 
   // ── Payments ── scope: payments/transactions.readonly

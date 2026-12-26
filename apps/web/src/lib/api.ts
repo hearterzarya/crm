@@ -69,7 +69,8 @@ export function qs(params: Record<string, string | number | boolean | null | und
   return s ? `?${s}` : '';
 }
 
-export const useApiQuery = <T>(path: string | null, opts: { refetchInterval?: number; key?: QueryKey } = {}) =>
+/** `refetchInterval` may depend on the latest data, e.g. to poll only while something is still being processed. */
+export const useApiQuery = <T>(path: string | null, opts: { refetchInterval?: number | false | ((query: { state: { data: T | undefined } }) => number | false); key?: QueryKey } = {}) =>
   useQuery({ queryKey: opts.key ?? [path], queryFn: () => api.get<T>(path!), enabled: path !== null, refetchInterval: opts.refetchInterval });
 
 /** A mutation that refreshes every query whose path starts with one of `invalidates` on success. */

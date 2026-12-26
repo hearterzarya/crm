@@ -7,9 +7,9 @@
 | Lint | `pnpm lint` | Clean (Biome recommended; every suppression carries a reason) |
 | Typecheck | `pnpm typecheck` | Clean in all three packages (strict, no unused locals/parameters) |
 | Shared unit tests | `pnpm --filter @everthere/shared test` | 13 passed |
-| API unit tests | `pnpm --filter @everthere/api test` | 41 passed |
-| API integration tests | (same run, real `_test` database) | 33 passed |
-| Browser E2E | `pnpm test:e2e` with `PW_CHANNEL=msedge` | 14 passed |
+| API unit tests | `pnpm --filter @everthere/api test` | 70 passed (2026-12-06) |
+| API integration tests | (same run, real `_test` database) | 52 passed (2026-12-06) |
+| Browser E2E | `pnpm test:e2e` with `PW_CHANNEL=msedge` | 15 tests; one intermittent refinery failure on 2026-12-06, see [LEAD_REFINERY_QA.md](LEAD_REFINERY_QA.md) |
 | Production build | `pnpm build` | Web build + bundled API/worker/seed succeed |
 | Production bundle smoke test | `node dist/server.js` from a `pnpm deploy --prod` folder | Health 200, sign-in reaches the DB, SPA fallback serves `index.html`, unknown API routes 404 |
 
