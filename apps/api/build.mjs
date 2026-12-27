@@ -8,8 +8,7 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 const external = Object.keys(pkg.dependencies).filter((d) => !d.startsWith('@everthere/'));
 
 rmSync('dist', { recursive: true, force: true });
-await build({
-  entryPoints: { server: 'src/server.ts', worker: 'src/worker.ts', seed: 'prisma/seed.ts' },
+const options = {
   outdir: 'dist',
   bundle: true,
   platform: 'node',
@@ -20,7 +19,10 @@ await build({
   // Bundled CommonJS helpers (from workspace deps) may call require(); give ESM output a real one.
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   logLevel: 'info',
-});
+};
+await build({ ...options, entryPoints: { server: 'src/server.ts', worker: 'src/worker.ts', seed: 'prisma/seed.ts' } });
+// Vercel's loader refuses require() of an ES module, which @fastify/static does; bundling it avoids the call.
+await build({ ...options, entryPoints: { vercel: 'src/vercel.ts' }, external: options.external.filter((d) => !d.startsWith('@fastify/static')) });
 
 const web = new URL('../web/dist', import.meta.url);
 if (existsSync(web)) cpSync(web, 'dist/web', { recursive: true });

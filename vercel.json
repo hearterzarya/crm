@@ -1,11 +1,14 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "pnpm install --frozen-lockfile --filter @everthere/web...",
-  "buildCommand": "pnpm --filter @everthere/web build",
+  "installCommand": "pnpm install --frozen-lockfile",
+  "buildCommand": "sh scripts/vercel-build.sh",
   "outputDirectory": "apps/web/dist",
+  "regions": ["iad1"],
+  "functions": { "api/index.mjs": { "maxDuration": 300 } },
+  "crons": [{ "path": "/api/cron", "schedule": "0 9 * * *" }],
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://crm.194.238.29.42.sslip.io/api/:path*" },
+    { "source": "/api/(.*)", "destination": "/api/index" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [

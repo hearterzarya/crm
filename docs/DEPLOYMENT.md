@@ -64,6 +64,22 @@ the Caddy service cannot start there.
 `scripts/backup.sh` expects the plain Compose stack. On Coolify, schedule a `pg_dump` of the `postgres` container
 before storing real customers.
 
+## Deploying to Vercel
+
+`vercel.json` serves the web app as static files and runs the whole API as one function (`apps/api/src/vercel.ts`).
+There is no always-on worker: queued jobs run in the background after each request, and a cron calls `/api/cron`
+once a day. The build applies pending migrations and, while `BOOTSTRAP_OWNER_PASSWORD` is set, creates the first owner.
+
+Production needs a Neon database and a **private** Blob store connected to the project, plus `APP_ENV=production`,
+`APP_ORIGIN` (the public https address), `ENCRYPTION_KEY` and `CRON_SECRET`. Remove `BOOTSTRAP_OWNER_PASSWORD`
+after the first sign-in. Previews do not migrate the database and need their own variables to work.
+
+Limits compared with Docker:
+
+- Uploads are capped at 4 MB, because Vercel rejects request bodies over 4.5 MB. Use Docker for large lead files.
+- Reminders and automatic GoHighLevel syncs run when someone is using the CRM, otherwise once a day.
+- A job has to finish within the function's 300 seconds. One that is cut off is retried after 10 minutes.
+
 ## Updating
 
 ```sh

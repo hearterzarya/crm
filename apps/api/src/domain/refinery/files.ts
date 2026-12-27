@@ -2,8 +2,10 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import { createReadStream, createWriteStream } from 'node:fs';
 import { appendFile, mkdir, open, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { type Readable, Transform } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import { pipeline } from 'node:stream/promises';
+import { del, get, put } from '@vercel/blob';
 import ExcelJS from 'exceljs';
 import Papa from 'papaparse';
 import type { Config } from '../../config.js';
@@ -20,6 +22,9 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 export type StoredFile = { storageKey: string; fileKeyEnc: string; sha256: string; sizeBytes: number };
+
+/** Vercel functions share no disk, so there the same ciphertext is kept in a private Blob store instead. */
+const onVercel = () => Boolean(process.env.VERCEL);
 
 const dir = (config: Config) => resolve(config.REFINERY_STORAGE_DIR);
 const pathOf = (config: Config, storageKey: string) => {
@@ -77,7 +82,10 @@ export async function storeUpload(config: Config, input: Readable, format: FileF
     await pipeline(input, meter, cipher, out);
     if (size === 0) throw new AppError('validation_failed', 'The file is empty');
     await appendFile(tmp, cipher.getAuthTag());
-    await rename(tmp, pathOf(config, storageKey));
+    if (onVercel()) {
+      await put(storageKey, createReadStream(tmp), { access: 'private' });
+      await rm(tmp, { force: true });
+    } else await rename(tmp, pathOf(config, storageKey));
   } catch (err) {
     await rm(tmp, { force: true });
     throw err;
@@ -87,13 +95,16 @@ export async function storeUpload(config: Config, input: Readable, format: FileF
 
 /** Encrypts an in-memory buffer (exports are bounded in size) to storage. */
 export async function storeBuffer(config: Config, data: Buffer): Promise<Omit<StoredFile, 'sha256'>> {
-  await mkdir(dir(config), { recursive: true, mode: 0o700 });
   const storageKey = `${randomUUID()}.bin`;
   const key = randomBytes(32);
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   const body = Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
-  await writeFile(pathOf(config, storageKey), body, { mode: 0o600 });
+  if (onVercel()) await put(storageKey, body, { access: 'private' });
+  else {
+    await mkdir(dir(config), { recursive: true, mode: 0o700 });
+    await writeFile(pathOf(config, storageKey), body, { mode: 0o600 });
+  }
   return { storageKey, fileKeyEnc: encryptSecret(key.toString('base64'), config.ENCRYPTION_KEY), sizeBytes: data.length };
 }
 
@@ -104,6 +115,16 @@ export async function storeBuffer(config: Config, data: Buffer): Promise<Omit<St
 export async function openStored(config: Config, storageKey: string, fileKeyEnc: string | null): Promise<Readable> {
   if (!fileKeyEnc) throw new AppError('not_found', 'This file has been deleted');
   const path = pathOf(config, storageKey);
+  const key = Buffer.from(decryptSecret(fileKeyEnc, config.ENCRYPTION_KEY), 'base64');
+  if (onVercel()) {
+    // ponytail: held in memory; files are small there (4 MB uploads). Stream it if the upload limit is ever raised.
+    const blob = await get(storageKey, { access: 'private' });
+    if (blob?.statusCode !== 200) throw new AppError('not_found', 'This file is no longer in storage');
+    const body = await buffer(blob.stream);
+    const decipher = createDecipheriv('aes-256-gcm', key, body.subarray(0, IV_BYTES));
+    decipher.setAuthTag(body.subarray(-TAG_BYTES));
+    return Readable.from([body.subarray(IV_BYTES, -TAG_BYTES)]).pipe(decipher);
+  }
   const { size } = await stat(path).catch(() => {
     throw new AppError('not_found', 'This file is no longer in storage');
   });
@@ -116,7 +137,7 @@ export async function openStored(config: Config, storageKey: string, fileKeyEnc:
   } finally {
     await fh.close();
   }
-  const decipher = createDecipheriv('aes-256-gcm', Buffer.from(decryptSecret(fileKeyEnc, config.ENCRYPTION_KEY), 'base64'), head);
+  const decipher = createDecipheriv('aes-256-gcm', key, head);
   decipher.setAuthTag(tag);
   if (size === IV_BYTES + TAG_BYTES) {
     decipher.end();
@@ -127,7 +148,10 @@ export async function openStored(config: Config, storageKey: string, fileKeyEnc:
 
 /** Secure deletion: callers clear the wrapped key in the database; this removes the ciphertext. */
 export async function shred(config: Config, storageKey: string | null) {
-  if (storageKey) await rm(pathOf(config, storageKey), { force: true });
+  if (!storageKey) return;
+  const path = pathOf(config, storageKey);
+  if (onVercel()) await del(storageKey);
+  else await rm(path, { force: true });
 }
 
 // ───────── Streaming row readers ─────────
